@@ -6,7 +6,6 @@ import { theatreExposure } from './theatreLighting.js';
 import { isMapRoute, mapLink, exploreLink } from './experienceRoutes.js';
 import NationalBuildingChanges from './NationalBuildingChanges.jsx';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { createRoot } from 'react-dom/client';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { instanceTreeMeshes } from './treeInstances.js';
@@ -45,7 +44,7 @@ import { GEOGRAPHY_CATEGORIES } from './geographyLayer.js';
 import { ALL_ADMIN_REGIONS, regionCodeFromName, regionCodeFromBuilding } from './geographyView.js';
 import { createEmbedBridge } from './embedBridge.js';
 import { latLonTo5186, geoToWorld, worldToGeo } from './mapProjection.js';
-import './style.css';
+import { createJongnoLayer } from './jongnoLayer.js';
 
 const EMPTY_NATIONAL_LAYERS = Object.freeze([]);
 const ROAD_LAYERS = Object.freeze(['expressway','national','local']);
@@ -56,7 +55,7 @@ const WALK_START = new THREE.Vector3(33.1, 1.7, 27);
 const WALK_SPEED = 2;
 const WALK_FAST_SPEED = 5;
 // Show the surrounding district by default; retain the original model as a fallback.
-const SHOW_SURROUNDINGS = new URLSearchParams(window.location.search).get('environment') !== 'legacy';
+const SHOW_SURROUNDINGS = typeof window === 'undefined' || new URLSearchParams(window.location.search).get('environment') !== 'legacy';
 function groundHeight(x, z, axis) {
     if (SHOW_SURROUNDINGS) {
         const height = surroundingsGroundHeight(x, z, axis);
@@ -113,7 +112,7 @@ function MoveButton({ direction, label, symbol, setHeld }) {
     );
 }
 
-function BuildingViewer({ skyMode, mode, view, viewerRef, onStatusChange, onWeatherChange, area, sight, magnifier, onAreaStatus, onStart, onInspection, onInspectionState, onProjection, mapProvider, onMapStatus, locationRequest, boundaries, allRegions, onGeographyStatus, overviewRequest, nationalSource, nationalLayers, onNationalStatus, roadSource, roadLayers, roadMode, onRoadStatus, onTheatreState }) {
+export function BuildingViewer({ immersive = false, skyMode, mode, view, viewerRef, onStatusChange, onWeatherChange, area, sight, magnifier, onAreaStatus, onStart, onInspection, onInspectionState, onProjection, mapProvider, onMapStatus, locationRequest, boundaries, allRegions, onGeographyStatus, overviewRequest, nationalSource, nationalLayers, onNationalStatus, roadSource, roadLayers, roadMode, onRoadStatus, onTheatreState }) {
     const skyModeRef = useRef(skyMode);
     skyModeRef.current = skyMode;
     const containerRef = useRef(null);
@@ -124,7 +123,8 @@ function BuildingViewer({ skyMode, mode, view, viewerRef, onStatusChange, onWeat
     useEffect(() => {
         const container = containerRef.current;
         const scene = new THREE.Scene();
-        const camera = new THREE.PerspectiveCamera(35, 1, 0.1, 2000);
+        if (immersive) scene.fog = new THREE.FogExp2(0xb5d2de, 0.00019);
+        const camera = new THREE.PerspectiveCamera(immersive ? 50 : 35, 1, 0.1, 2000);
         let renderer;
         try {
             renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
@@ -153,7 +153,7 @@ function BuildingViewer({ skyMode, mode, view, viewerRef, onStatusChange, onWeat
 
         // 절차적 하늘을 시점 중심에 두어 회전과 이동에 공간감을 더합니다. / Camera-centered sky with soft procedural clouds.
         const sky = new THREE.Mesh(
-            new THREE.SphereGeometry(500, 32, 20),
+            new THREE.SphereGeometry(immersive ? 24000 : 500, 32, 20),
             createSkyMaterial(),
         );
         sky.frustumCulled = false; sky.renderOrder = -10;
@@ -173,6 +173,11 @@ function BuildingViewer({ skyMode, mode, view, viewerRef, onStatusChange, onWeat
         let disposed = false;
         let areaNow = 'local';
         let basemap = null;
+        let jongno = null, districtReady = false;
+        const hideReplacedDistrictContext = root => root?.traverse(object => {
+            const name=object.userData?.name||object.name.replaceAll('_',' ');
+            if (/^(Embassy -|KT West -|Kyobo |North historical museum -|GIS west building|GIS south building)/.test(name)) object.visible=false;
+        });
         const skyAbort = new AbortController();
         const solarVector = new THREE.Vector3(0, 1, 0);
         let observedCloud = null, weatherSequence = 0, nightLights = null, surveyLights = null, surveyReady = false;
@@ -192,6 +197,11 @@ function BuildingViewer({ skyMode, mode, view, viewerRef, onStatusChange, onWeat
             sky.material.uniforms.starRotation.value = (now.getTime() / 86164090 * Math.PI * 2) % (Math.PI * 2);
             sky.material.uniforms.daylight.value = lighting.daylight;
             sky.material.uniforms.cloudAmount.value = observedCloud ?? 0.15;
+            if (immersive) {
+                scene.fog.color.setRGB(.018,.028,.055).lerp(new THREE.Color(.53,.69,.78),lighting.daylight);
+                sky.material.uniforms.horizonColor.value.copy(scene.fog.color);
+                sky.material.uniforms.horizonHaze.value = 1;
+            }
             basemap?.setBrightness(lighting.basemap);
             ambient.intensity = lighting.ambient;
             sun.intensity = lighting.sun;
@@ -417,6 +427,14 @@ function BuildingViewer({ skyMode, mode, view, viewerRef, onStatusChange, onWeat
             activePreset = name;
             userAdjusted = false;
             if (SHOW_SURROUNDINGS) {
+                if (immersive && name === 'perspective') {
+                    // A low aerial view connects the authored hall to real city
+                    // terrain and the sky instead of looking straight at a slab.
+                    const target=new THREE.Vector3(0,35,5);
+                    const scale=Math.max(1,.75/camera.aspect);
+                    camera.position.set(170,120,155).sub(target).multiplyScalar(scale).add(target);
+                    controls.target.copy(target);controls.update();return;
+                }
                 // The distant street buildings should not hide the center at startup.
                 const preset = surroundingsView(name, camera.aspect);
                 const damping = controls.enableDamping;
@@ -498,7 +516,7 @@ function BuildingViewer({ skyMode, mode, view, viewerRef, onStatusChange, onWeat
             } else {
                 modeNow = 'orbit';
                 controls.enabled = true;
-                camera.fov = 35;
+                camera.fov = immersive ? 50 : 35;
                 camera.updateProjectionMatrix();
                 if (savedOrbit) {
                     camera.position.copy(savedOrbit.position);
@@ -515,6 +533,11 @@ function BuildingViewer({ skyMode, mode, view, viewerRef, onStatusChange, onWeat
 
         const handleKeyDown = (event) => {
             if (!sceneRef.current?.size) return;
+            if (immersive && event.code === 'KeyF' && !event.repeat) {
+                setMode(modeNow === 'walk' ? 'orbit' : 'walk'); event.preventDefault(); return;
+            }
+            if (immersive && event.key === 'Escape') { setMode('orbit'); event.preventDefault(); return; }
+            if (immersive && event.code === 'KeyH') { setMode('orbit'); fitView('perspective'); return; }
             if (modeNow === 'walk') {
                 const key = walkKeyForEvent(event);
                 if (key === 'shift') {
@@ -561,6 +584,7 @@ function BuildingViewer({ skyMode, mode, view, viewerRef, onStatusChange, onWeat
             else touchHeld.delete(direction);
         };
         const pointerDown = (event) => {
+            if (immersive) container.focus({ preventScroll: true });
             if (modeNow !== 'walk' || dragging || (event.pointerType === 'mouse' && event.button !== 0)) return;
             dragging = { id: event.pointerId, x: event.clientX, y: event.clientY, startX:event.clientX, startY:event.clientY, moved:false };
             renderer.domElement.setPointerCapture(event.pointerId);
@@ -621,7 +645,7 @@ function BuildingViewer({ skyMode, mode, view, viewerRef, onStatusChange, onWeat
                 controls.minDistance = 400; controls.maxDistance = 140000;
                 camera.updateProjectionMatrix(); controls.update();
             } else {
-                camera.far = 2000; controls.minDistance = 2.5; controls.maxDistance = 1000;
+                camera.far = immersive ? 40000 : 2000; controls.minDistance = 2.5; controls.maxDistance = immersive ? 14000 : 1000;
                 camera.updateProjectionMatrix(); fitView('perspective');
             }
         };
@@ -696,12 +720,18 @@ function BuildingViewer({ skyMode, mode, view, viewerRef, onStatusChange, onWeat
         viewerRef.current = sceneRef.current;
 
         // 주 건물은 먼저, 주변 세부는 공간별로 내려받습니다. / Load core first and stream spatial detail separately.
-        let loaderPromise;
+        let loaderPromise, dracoDecoder, ktxDecoder;
         const getLoader = () => {
             loaderPromise ??= Promise.all([
                 import('three/addons/loaders/GLTFLoader.js'),
                 import('three/addons/libs/meshopt_decoder.module.js'),
-            ]).then(([{ GLTFLoader }, { MeshoptDecoder }]) => new GLTFLoader().setMeshoptDecoder(MeshoptDecoder));
+                import('three/addons/loaders/DRACOLoader.js'),
+                import('three/addons/loaders/KTX2Loader.js'),
+            ]).then(([{ GLTFLoader }, { MeshoptDecoder }, { DRACOLoader }, { KTX2Loader }]) => {
+                dracoDecoder=new DRACOLoader().setDecoderPath('/runtime/draco/');
+                ktxDecoder=new KTX2Loader().setTranscoderPath('/runtime/basis/').detectSupport(renderer);
+                return new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).setDRACOLoader(dracoDecoder).setKTX2Loader(ktxDecoder);
+            });
             return loaderPromise;
         };
         const loadGltf = async (url, { signal }) => {
@@ -717,11 +747,17 @@ function BuildingViewer({ skyMode, mode, view, viewerRef, onStatusChange, onWeat
             if (signal.aborted) { disposeModelResources(gltf.scene); signal.throwIfAborted(); }
             return gltf;
         };
+        if (immersive) jongno = createJongnoLayer({scene, camera, loadGltf,onReady:()=>{
+            districtReady=true;hideReplacedDistrictContext(detail);
+            container.dataset.jongnoState='ready';
+            container.dataset.jongnoChunks=String(jongno?.group.userData.loadedChunks||0);
+        }});
         theatre=createUnifiedTheatre({detail,camera,loadGltf,onState:onTheatreState,onLookAt:target=>{const direction=target.clone().sub(camera.position);yaw=Math.atan2(-direction.x,-direction.z);pitch=Math.atan2(direction.y,Math.hypot(direction.x,direction.z));camera.rotation.set(pitch,yaw,0,'YXZ');}});
         sceneRef.current.theatre=theatre;
         let geometryPatch = null;
         const prepareAsset = (gltf) => {
             const root = gltf.scene;
+            if (immersive && districtReady) hideReplacedDistrictContext(root);
             if (geometryPatch) hideReplacedSurveyGeometry(root, geometryPatch);
             const anisotropy = Math.min(renderer.capabilities.getMaxAnisotropy(), 4);
             const sampledTextures = new Set();
@@ -820,10 +856,10 @@ function BuildingViewer({ skyMode, mode, view, viewerRef, onStatusChange, onWeat
             shadowCamera.updateProjectionMatrix();
             renderer.shadowMap.needsUpdate = true;
             camera.near = SHOW_SURROUNDINGS ? 0.1 : radius / 1000;
-            camera.far = SHOW_SURROUNDINGS ? 2000 : radius * 100;
+            camera.far = immersive ? 40000 : SHOW_SURROUNDINGS ? 2000 : radius * 100;
             camera.updateProjectionMatrix();
             controls.minDistance = SHOW_SURROUNDINGS ? 2.5 : radius * 0.06;
-            controls.maxDistance = SHOW_SURROUNDINGS ? 1000 : radius * 6;
+            controls.maxDistance = immersive ? 14000 : SHOW_SURROUNDINGS ? 1000 : radius * 6;
             Object.assign(sceneRef.current, { bounds, framePoints, size, center, radius });
             fitView('perspective');
             if (requestedTools.current.area === 'seoul' && requestedTools.current.locationRequest) void focusLocation(requestedTools.current.locationRequest);
@@ -1021,6 +1057,7 @@ function BuildingViewer({ skyMode, mode, view, viewerRef, onStatusChange, onWeat
                 }
             }
             sky.position.copy(camera.position);
+            jongno?.update(time);
             renderer.render(scene, camera);
             explorer?.paint();
             frameId = requestAnimationFrame(animate);
@@ -1029,6 +1066,8 @@ function BuildingViewer({ skyMode, mode, view, viewerRef, onStatusChange, onWeat
 
         return () => {
             disposed = true;
+            jongno?.dispose();
+            dracoDecoder?.dispose(); ktxDecoder?.dispose();
             bootRequest.abort();
             skyAbort.abort();
             surveyLights?.dispose();
@@ -1089,7 +1128,7 @@ function BuildingViewer({ skyMode, mode, view, viewerRef, onStatusChange, onWeat
                 onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) sceneRef.current?.clearInput(); }}
                 aria-label={mode === 'walk' ? '광장과 로비 걷기. WASD로 이동하고 방향키로 전진과 회전, Shift를 함께 누르면 빠르게 이동합니다. 화면을 드래그해 둘러봅니다.' : '건축 모형. 드래그 또는 방향키로 회전하고 스크롤로 확대합니다.'}
             />
-            {mode === 'walk' && (
+            {!immersive && mode === 'walk' && (
                 <div className="walk-pad" aria-label="걷기 이동 조작">
                     <span className="pad-spacer" />
                     <MoveButton direction="forward" label="앞으로 이동" symbol="↑" setHeld={(key, down) => sceneRef.current?.setHeld(key, down)} />
@@ -1392,5 +1431,6 @@ function App() {
     );
 }
 
-createRoot(document.getElementById('root')).render(<App />);
+// The Next App Router owns mounting. App is retained as a reference for the
+// existing inspection workflow; the public route renders ImmersiveExperience.
 

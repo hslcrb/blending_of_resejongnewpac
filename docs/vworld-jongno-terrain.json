@@ -1,0 +1,66 @@
+{
+  "provider": "Mapzen Terrain Tiles on AWS (supplement; not VWorld)",
+  "attribution": "Mapzen Terrain Tiles; SRTM terrain data courtesy of the U.S. Geological Survey.",
+  "sources": {
+    "registry": "https://registry.opendata.aws/terrain-tiles/",
+    "format": "https://github.com/tilezen/joerd/blob/master/docs/formats.md",
+    "license": "https://github.com/tilezen/joerd/blob/master/docs/attribution.md"
+  },
+  "zoom": 12,
+  "tile_size": 256,
+  "bounds_wgs84": [
+    126.94775852246445,
+    37.56491219088,
+    127.02451715846176,
+    37.633278911507155
+  ],
+  "origin_epsg5186": [
+    197897.0,
+    552531.0
+  ],
+  "tiles": [
+    {
+      "x": 3492,
+      "y": 1585,
+      "file": "12-3492-1585.png",
+      "url": "https://elevation-tiles-prod.s3.amazonaws.com/terrarium/12/3492/1585.png",
+      "bytes": 45512,
+      "sha256": "3518bdf53748959bd66a783e6a4f8b72d12dd0b3e160f7eecc4860f1df8b5072"
+    },
+    {
+      "x": 3492,
+      "y": 1586,
+      "file": "12-3492-1586.png",
+      "url": "https://elevation-tiles-prod.s3.amazonaws.com/terrarium/12/3492/1586.png",
+      "bytes": 48800,
+      "sha256": "44a4b5dcc551c5e00fe94881ddffe678ab3b3f57814efe67a71f9ad73b787812"
+    },
+    {
+      "x": 3493,
+      "y": 1585,
+      "file": "12-3493-1585.png",
+      "url": "https://elevation-tiles-prod.s3.amazonaws.com/terrarium/12/3493/1585.png",
+      "bytes": 36677,
+      "sha256": "a7041a5c76d3f2d8220110cb4fec8ebffa50f4f9d3be9d1403fbc640ddfdf2f5"
+    },
+    {
+      "x": 3493,
+      "y": 1586,
+      "file": "12-3493-1586.png",
+      "url": "https://elevation-tiles-prod.s3.amazonaws.com/terrarium/12/3493/1586.png",
+      "bytes": 47053,
+      "sha256": "ac5ae949b675cf2ac66bb59d57e364247316fb89b8cb8fb1a876fe37f94cda82"
+    }
+  ],
+  "height_unit": "metres",
+  "height_reference": "EGM96 orthometric elevation; subtract sampled Sejong origin",
+  "decode": "R*256+G+B/256-32768",
+  "sampling": "bilinear at pixel centres",
+  "limits": [
+    "SRTM-based regional terrain; not a current ground survey or street-level DEM.",
+    "Approximately 30m sample spacing here; buildings, canopy and interpolation can affect heights.",
+    "Supplement source is separate from VWorld. Local scene origin is forced to relative height zero."
+  ],
+  "origin_absolute_height_m": 42.52139237055919,
+  "total_bytes": 178042
+}

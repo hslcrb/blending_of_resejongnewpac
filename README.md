@@ -1,6 +1,6 @@
 # 세종문화회관 건축 둘러보기
 
-제공된 사진과 대극장 종단면 도면을 바탕으로 Blender에서 제작한 세종문화회관 외관 모델과 React 3D 뷰어입니다. 종단면의 전면·후면 기준선 간 거리 112.5m와 객석·무대 지붕 높이를 매스 배치에 참고했습니다. 정면 전체 폭과 도면에 나타나지 않은 세부는 사진의 비례에 따른 추정이며, 부조와 가려진 부분은 해석을 포함합니다. 정밀 실측 모델은 아닙니다.
+제공된 사진과 대극장 종단면 도면을 바탕으로 Blender에서 제작한 세종문화회관 모델과 Next.js·React 3D 뷰어입니다. 기존 회관 상세 모델을 유지하면서 종로구의 지형·도로·건물 메시와 VWorld 실제 3D 자료를 연결하는 작업을 진행하고 있습니다. 종단면의 전면·후면 기준선 간 거리 112.5m와 객석·무대 지붕 높이를 매스 배치에 참고했습니다. 정면 전체 폭과 도면에 나타나지 않은 세부는 사진의 비례에 따른 추정이며, 부조와 가려진 부분은 해석을 포함합니다. 정밀 실측 모델은 아닙니다.
 
 도면의 지면 기준으로 객석 지붕 +35.060m, 무대 파라펫 +45.045m를 매스에 참고했습니다. 녹청 지붕의 마루 높이 +37.2m와 길이, 정면 전체 폭은 사진과 배치도에 근거한 추정입니다. 변환된 DWG의 일부 객체 이름에 경고가 있어 수치는 원본 도면과 교차 확인이 필요합니다. 112.5m는 기준선 사이의 길이이며 전체 외피 길이와 같다고 단정하지 않습니다.
 
@@ -12,6 +12,12 @@
 
 공식 층별도와 현장 사진을 바탕으로 S씨어터의 지상 유리 입구·선큰, 감사의 정원 지상 조형과 프리덤 홀 입구, 월대에서 광장으로 이어지는 광화문 북축을 만들었습니다. 세 장소는 같은 웹 장면의 카메라 버튼으로 돌아볼 수 있습니다. 실제 배치에서 확인한 것과 추정값, Blender와 GLB 경로는 [상세 개발기](docs/20261125-public-axis.ko.md)에 있습니다.
 
+## 2026-11-30 종로구 VWorld 메시
+
+기존 회관 장면에 VWorld의 종로구 건물·도로·수계·공원 관련 구역·산림·필지를 메시로 추가하는 작업입니다. `open-jongno-vworld.cmd`로 새 Blender 작업본을 엽니다. 실제 수집 건수, 공개 표고자료 보완, 높이 추정과 정확도 범위, 로컬 키 설정은 [작업 기록](docs/vworld-jongno.md)에 있습니다. 키는 `.env`에만 저장하며 값 없는 `.env.example`을 추적합니다.
+
+현재 소스의 `/`, `/explore/`, `/map/`은 화면 전체를 쓰는 동적 Next.js 장면입니다. 기존 소개·목록·버튼 패널을 화면에서 제외하고, 경계 바깥은 하늘과 안개로 이어집니다. 아래의 과거 작업 설명에 나오는 검색·카메라 버튼·내장 높이 통신은 이전 UI의 기록입니다. 실제 VWorld 텍스처 모델의 전체 적용과 지형 보정은 아직 진행 중이며, 운영 도메인의 Next.js 전환 완료도 별도 확인이 필요합니다. 오늘의 판단·오류·복구 과정은 [개발기](docs/devlog/2026-11-30.md)에 계속 기록합니다.
+
 ## 실행
 
 ```sh
@@ -19,7 +25,14 @@ npm ci
 npm run dev
 ```
 
-`npm run build`는 Cloudflare Pages에 배포할 `dist` 디렉터리를 만듭니다. `main` 브랜치의 변경은 GitHub에 연결된 Cloudflare Pages에서 빌드합니다.
+`npm run build`는 Next.js의 `.next` 결과를 만들며 `npm start`로 로컬 실행합니다. Cloudflare용 결과는 OpenNext로 별도 생성합니다.
+
+```sh
+npm run build:worker
+npm run deploy:worker
+```
+
+`build:worker`는 `.open-next/worker.js`와 정적 자산을 만듭니다. `deploy:worker`는 준비된 결과만 배포하며, `npm run deploy`는 두 단계를 순서대로 실행합니다. 두 명령 모두 로컬 `.env*`를 임시 격리하고 자식 프로세스의 `VWORLD_*` 변수를 제거합니다. 빌드 결과와 배포 전 결과에서 비밀값·환경파일·심볼릭 링크가 발견되면 중단하고 환경파일을 복구합니다. 강제 종료로 격리 디렉터리가 남았을 때에는 실행 중인 빌드·배포가 없는 것을 확인한 후 `node scripts/build-cloudflare.mjs --restore-env`로 복구합니다. 값 없는 `.env.example`은 격리하거나 Git에서 제외하지 않습니다.
 
 이전 Blender 작업본은 수목과 서울 하늘을 포함한 `blender_work/20261104-live-sky/blender_work/20261104/sejong_trees_connected_20261104.blend`입니다. 이전 작업본과 `public/model/`의 원본들은 보존했습니다. Windows에서 `open-seoul-sky.cmd`를 실행하면 이 사본과 실시간 하늘이 함께 시작됩니다. 23개 원본에 대응하는 하늘 사본과 실행 방법은 `docs/blender-weather-sky-20261104.md`에 기록했습니다. 웹은 `public/model/streaming-manifest.json`의 기본 외형을 먼저 불러오고, 거리와 화면 크기에 맞춰 정원·실내·주변 상세 GLB를 추가로 받습니다. 반복되는 수목 형상은 공유 버퍼 3개로 재사용합니다. `?environment=legacy`는 이전 단일 모델을 유지합니다.
 
@@ -29,9 +42,9 @@ npm run dev
 
 ## 서울 시각과 기상 관측
 
-웹 하늘은 서울 시각·날짜를 이용한 [NOAA 태양 위치 근사식](https://gml.noaa.gov/grad/solcalc/solareqns.PDF)으로 1분마다 바뀐다. 구름 밀도는 [NOAA 항공기상 API](https://aviationweather.gov/data/api/)의 김포공항(RKSS) 최신 관측 범주를 이용하며, 공항과 광화문의 위치가 다르므로 현장 기상과 일치한다고 주장하지 않는다. 관측 시각을 화면에 표시하고, 2시간보다 오래된 관측이나 요청 실패는 알 수 없는 상태로 처리해 임의 구름 사용을 밝힌다.
+기존 하늘 구현은 서울 시각·날짜를 이용한 [NOAA 태양 위치 근사식](https://gml.noaa.gov/grad/solcalc/solareqns.PDF)을 사용한다. 현재 전체 화면 진입점은 건축 형상을 볼 수 있도록 낮 모드로 고정하며 시각·기상 패널은 표시하지 않는다. 기상 자료는 [NOAA 항공기상 API](https://aviationweather.gov/data/api/)의 김포공항(RKSS) 관측이며, 공항과 광화문의 위치가 다르므로 현장 기상과 일치한다고 주장하지 않는다.
 
-NOAA API는 브라우저 CORS를 지원하지 않아 Cloudflare Pages Function `/api/weather`가 단일 공항 관측을 가져온다. 10분 캐시로 요청을 줄이고 오래된 응답은 제공하지 않는다. Vite 개발 서버에는 Pages Function이 없으므로 로컬 화면은 기상 실패 대체 상태가 정상이다. 2026-11-04 운영 경로에서 실제 관측 시각과 응답을 확인했다. 과거 프로젝트의 Blender 파일은 `blender_work/20261104-gis-import/sky/README.md`에 기록된 24시간 키프레임과 수동 실행 스크립트를 보존한다.
+`/api/weather`는 기존 관측 처리 함수를 재사용하는 동적 Next.js 서버 경로로 옮겼다. 10분 캐시를 사용하며 Next 개발 서버에서도 실행된다. 이전 Pages 운영 경로의 실제 관측 응답은 2026-11-04에 확인했지만, 새 Worker 운영 응답 검증을 대신하지는 않는다. 과거 프로젝트의 Blender 파일은 `blender_work/20261104-gis-import/sky/README.md`에 기록된 24시간 키프레임과 수동 실행 스크립트를 보존한다.
 
 ## 세종·서울·다른 지역 둘러보기
 
@@ -45,9 +58,11 @@ NOAA API는 브라우저 CORS를 지원하지 않아 Cloudflare Pages Function `
 
 내장 모드에서는 `sejong3d:height` 버전 1 메시지로 콘텐츠 높이를 리뉴얼 운영 출처에 알린다. 부모는 메시지 출처·발신 프레임·정수 높이 범위를 검증한다. 개발용 로컬 출처도 별도 허용하며 사용자 데이터는 전송하지 않는다.
 
-## 자동 배포 운영
+## Cloudflare 배포 전환 상태
 
-두 사이트는 각각 Cloudflare Pages의 Git 연동을 사용하며 `main` 커밋이 운영 배포를 시작한다. 이번 작업 브랜치의 미리보기(`feat/20261104-*`, `fix/20261104-*`, `docs/20261104-*`, `chore/20261104-*`, `test/20261104-*`)만 제외하고 다른 브랜치의 기존 미리보기는 유지한다. GitHub Actions는 추가하지 않았다. 푸시와 실제 운영 배포 성공은 구분해 확인한다.
+기존 운영 주소는 Cloudflare Pages의 Git 연동과 Access 보호를 사용한다. 새 Next.js 서비스는 `wrangler.jsonc`와 `open-next.config.ts`로 `sejong-jongno-next` Worker에 배포하도록 준비했다. 실제 Worker 빌드는 성공했고 산출물 비밀값 검사도 통과했지만, 이 기록 시점에 운영 주소 전환·최종 배포 성공은 아직 확인하지 않았다. 기존 Pages·DNS·Access 보호는 유지하고 새 결과를 검증한 뒤 경로를 전환한다.
+
+Workers Builds용 전용 토큰을 만드는 권한을 현재 연결에서 확보하지 못해 새 자동 빌드 트리거는 구성하지 않았다. 이번 경로는 로컬 Wrangler OAuth를 통한 명시적 배포다. Git 푸시와 Worker 배포는 별도 작업이며, `main` 푸시만으로 새 Next.js Worker가 갱신된다고 가정하면 안 된다. 기존 Pages의 빌드 설정도 Next.js 배포를 대신하지 않는다.
 
 
 ## 2026-11-15 답사 사진 기반 주야간 조명

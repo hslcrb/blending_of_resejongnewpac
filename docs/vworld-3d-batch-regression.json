@@ -1,0 +1,76 @@
+{
+  "tile": "B_4_151_283_2f214e05ef",
+  "source_url": "https://cdn.vworld.kr/TDServer/services/map4/TG9ENA/Seoul/Jongno-gu/B_4_151_283.b3dm",
+  "old_bounds": [
+    [
+      197909.8591875328,
+      552635.8751442046,
+      32.93585929553956,
+      197939.15635824203,
+      552682.0624603888,
+      41.62489680573344
+    ]
+  ],
+  "new_bounds": [
+    [
+      197909.46920457925,
+      552635.8751442046,
+      29.697189862839878,
+      197940.57833618048,
+      552719.5628257132,
+      41.625268649309874
+    ]
+  ],
+  "old_offsets": [
+    9.58553270446044
+  ],
+  "new_offsets": [
+    12.824202137160121
+  ],
+  "source_primitive_counts": [
+    2
+  ],
+  "triangles": 39117,
+  "local_bytes": 3013648,
+  "actual_glTF_bounds": [
+    [
+      104.8751449584961,
+      0.0,
+      12.469204902648926
+    ],
+    [
+      188.5628204345703,
+      11.928079605102539,
+      43.57833480834961
+    ]
+  ],
+  "expected_glTF_bounds": [
+    [
+      104.87514420459047,
+      0.0,
+      12.469204579247162
+    ],
+    [
+      188.56282571319025,
+      11.928078786469996,
+      43.5783361804788
+    ]
+  ],
+  "maximum_bounds_error_m": 5.278619937598705e-06,
+  "material_part_minima_after_single_offset": [
+    0.0,
+    3.2386693954467773
+  ],
+  "geometry_vertices": 71488,
+  "single_feature_offset_m": 12.824202137160121,
+  "versions": {
+    "texture_pack_version": 2,
+    "local_coordinate_version": 3,
+    "feature_geometry_version": 2
+  },
+  "synthetic_regressions_passed": 5,
+  "selected_lod4_tiles": 4656,
+  "source_png_glb_exists": false,
+  "local_metadata_bytes": 68065,
+  "conversion_seconds": 4.5469999997876585
+}
