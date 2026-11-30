@@ -1,0 +1,71 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {BufferGeometry,Float32BufferAttribute,Group,Mesh} from 'three';
+import {WalkTriangles,triangleBlocks,triangleHeight,reachableHeight} from '../src/jongnoWalkGeometry.js';
+import {createJongnoWalk} from '../src/jongnoWalk.js';
+
+const square=(y,a=-10,b=10)=>[
+    [a,y,a],[a,y,b],[b,y,a],
+    [b,y,a],[a,y,b],[b,y,b],
+];
+const wall=[[0,-1,-5],[0,3,-5],[0,3,5],[0,-1,-5],[0,3,5],[0,-1,5]];
+function mesh(group,kind,vertices){
+    const patch=new Group(),geometry=new BufferGeometry();
+    geometry.setAttribute('position',new Float32BufferAttribute(vertices.flat(),3));
+    patch.userData.jongnoKind=kind;
+    patch.add(new Mesh(geometry));group.add(patch);
+    return patch;
+}
+
+test('indexed terrain samples interpolated metre heights, including negative grid positions',()=>{
+    const triangle=[[-6,-3,-6],[2,1,-6],[-6,1,2]];
+    const index=new WalkTriangles();
+    index.add(...triangle);
+    assert.equal(triangleHeight([...index.near(-4,-4)][0],-4,-4),-1);
+    assert.equal(triangleHeight(triangle,3,3),null);
+    assert.equal(reachableHeight(1,1.34),true);
+    assert.equal(reachableHeight(1,1.5),false);
+    assert.equal(reachableHeight(1,.4),false);
+});
+
+test('wall triangle blocks player radius but allows space behind or under a raised surface',()=>{
+    assert.equal(triangleBlocks(wall.slice(0,3),.17,-2,0),true);
+    assert.equal(triangleBlocks(wall.slice(0,3),.38,-2,0),false);
+    assert.equal(triangleBlocks(square(2).slice(0,3),-4,-4,0),false);
+});
+
+test('district walk uses transformed visible meshes, obeys borders and refuses water',()=>{
+    const group=new Group(),terrain=mesh(group,'district_terrain',square(-.25));
+    terrain.position.x=120;
+    terrain.position.z=-20;
+    const road=mesh(group,'roads',square(.04,-5,5));
+    road.position.copy(terrain.position);
+    const barrier=mesh(group,'textured_building',wall);
+    barrier.position.copy(terrain.position);
+    const walk=createJongnoWalk(()=>group,()=>[[[112,-28],[128,-28],[128,-12],[112,-12]]]);
+    walk.update(120,-20,2);
+    assert.equal(walk.step(120.15,-20,0),null,'solid patch not indexed yet');
+    walk.update(120,-20);
+    assert.ok(Math.abs(walk.height(123,-20)-.04)<1e-5);
+    assert.equal(walk.height(129,-20),null);
+    assert.equal(walk.step(120.15,-20,0),null);
+    assert.ok(Number.isFinite(walk.step(122,-20,0)));
+    barrier.visible=false;
+    walk.update(120,-20);
+    assert.ok(Number.isFinite(walk.step(120.15,-20,0)));
+    const water=mesh(group,'water',square(.3,-4,4));
+    water.position.copy(terrain.position);
+    walk.update(120,-20);
+    assert.equal(walk.height(122,-20),null);
+    assert.equal(walk.step(122,-20,0),null);
+    const spawn=walk.spawn(122,-20);
+    assert.ok(spawn&&Math.hypot(spawn.x-122,spawn.z+20)>=2);
+});
+
+test('a photo tile unloading releases old collision instead of leaving an invisible wall',()=>{
+    const group=new Group();mesh(group,'terrain',square(0));const building=mesh(group,'textured_building',wall);
+    const walk=createJongnoWalk(()=>group);walk.update(0,0);
+    assert.equal(walk.step(.1,0,0),null);
+    building.removeFromParent();walk.update(0,0);
+    assert.equal(walk.step(.1,0,0),0);
+});
