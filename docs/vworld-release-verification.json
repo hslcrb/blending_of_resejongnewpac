@@ -1,0 +1,77 @@
+{
+  "verified_at_utc": "2026-11-30T06:02:47.980684+00:00",
+  "site": "https://live.renewsejongpac.rhee.life/",
+  "worker": "sejong-jongno-next",
+  "worker_version": "31e89b37-9c10-4bb4-9a58-feeb26a48f83",
+  "route_id": "2d4dd30fee0641558c93085cbc7e3324",
+  "native": {
+    "native_tiles": 4609,
+    "visible_tiles": 64,
+    "libraries": 132,
+    "missing_libraries": [],
+    "packed_photo_images": 7035
+  },
+  "original": {
+    "original_sejong_unchanged": true
+  },
+  "worker_credential_audit": {
+    "operation": "deploy",
+    "phase": "completed",
+    "scannedFiles": 11516,
+    "secretMatches": [],
+    "unexpectedEnvFiles": [],
+    "symlinks": [],
+    "missingOutputs": [],
+    "safe": true,
+    "deployExitCode": 0,
+    "environmentRestored": true
+  },
+  "javascript_unit_tests": 179,
+  "local_browser": {
+    "desktop": {
+      "model_responses": 1664,
+      "actual_model_responses": 150,
+      "js_errors": 0,
+      "shader_errors": 0
+    },
+    "mobile": {
+      "model_responses": 1574,
+      "actual_model_responses": 60,
+      "js_errors": 0,
+      "shader_errors": 0
+    }
+  },
+  "production_http": {
+    "page": 200,
+    "manifest": 200,
+    "chunks": 6123,
+    "actual_glb": 200,
+    "dynamic_render_marker": true,
+    "legacy_pages_access_redirect": 302
+  },
+  "production_browser": {
+    "status": "passed",
+    "ready_timeout_ms": 240000,
+    "desktop": {
+      "viewport": [
+        1440,
+        900
+      ],
+      "model_responses": 1664,
+      "actual_model_responses": 150,
+      "js_errors": 0,
+      "shader_errors": 0
+    },
+    "mobile": {
+      "viewport": [
+        390,
+        844
+      ],
+      "model_responses": 1574,
+      "actual_model_responses": 60,
+      "js_errors": 0,
+      "shader_errors": 0
+    },
+    "notes": "Initial 120-second full-district wait timed out; six concurrent requests and a 240-second production test timeout completed successfully. The first view renders progressively."
+  }
+}
