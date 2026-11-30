@@ -123,7 +123,7 @@ export function createJongnoLayer({scene,camera,loadGltf,onReady=()=>{},loadDist
     }
     function pump() {
         if(destroyed)return;
-        while(active<3&&pending.size) {
+        while(active<6&&pending.size) {
             const chunk=[...pending.values()].sort((a,b)=>priority(a)-priority(b))[0];pending.delete(chunk.id);active++;
             inflight.set(chunk.id,chunk);
             loadGltf(chunk.url,{signal:controller.signal}).then(gltf=>{

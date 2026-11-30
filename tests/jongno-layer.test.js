@@ -19,21 +19,21 @@ test('reject invalid bounds, duplicate IDs and outside model paths',()=>{
         assert.throws(()=>validateJongnoManifest(manifest(chunks)));
 });
 
-test('stream terrain first, cap concurrency at three, and dispose all resources',async()=>{
+test('stream terrain first, cap concurrency at six, and dispose all resources',async()=>{
     const originalFetch=globalThis.fetch;
     const scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera();
     const started=[],resolvers=[];
-    globalThis.fetch=async()=>({ok:true,json:async()=>manifest([chunk('far','buildings',1000),chunk('near'),chunk('road','roads',20),chunk('terrain','district_terrain',3000)])});
+    globalThis.fetch=async()=>({ok:true,json:async()=>manifest([chunk('far','buildings',1000),chunk('near'),chunk('road','roads',20),chunk('terrain','district_terrain',3000),chunk('east','buildings',200),chunk('west','buildings',400),chunk('north','buildings',600)])});
     const stream=createJongnoLayer({scene,camera,loadGltf:url=>{started.push(url);return new Promise(resolve=>resolvers.push(resolve));}});
     try{
         stream.update(0);await tick();
-        assert.equal(started.length,3);
+        assert.equal(started.length,6);
         assert.match(started[0],/terrain\.glb$/);
         resolvers.shift()({scene:new THREE.Group()});await tick();
-        assert.equal(started.length,4);
+        assert.equal(started.length,7);
         while(resolvers.length)resolvers.shift()({scene:new THREE.Group()});
         await tick();
-        assert.equal(stream.group.userData.loadedChunks,4);
+        assert.equal(stream.group.userData.loadedChunks,7);
         stream.dispose();
         assert.equal(scene.children.length,0);
     }finally{stream.dispose();globalThis.fetch=originalFetch;}

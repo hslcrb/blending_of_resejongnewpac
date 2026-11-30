@@ -4,6 +4,7 @@ const path=require('node:path');
 const {chromium}=require('playwright');
 const base=process.env.IMMERSIVE_ORIGIN||'http://127.0.0.1:3100';
 const output=process.env.IMMERSIVE_CAPTURE_DIR||'.gis-runs/next-preview';
+const readyTimeout=Number(process.env.IMMERSIVE_READY_TIMEOUT_MS||120000);
 
 (async()=>{
     await fs.mkdir(output,{recursive:true});
@@ -22,8 +23,8 @@ const output=process.env.IMMERSIVE_CAPTURE_DIR||'.gis-runs/next-preview';
             });
             const response=await page.goto(base+'/explore',{waitUntil:'domcontentloaded',timeout:60000});
             assert.equal(response.status(),200);
-            await page.locator('[data-viewer-state="ready"]').waitFor({timeout:120000});
-            await page.locator('[data-jongno-state="ready"]').waitFor({timeout:120000});
+            await page.locator('[data-viewer-state="ready"]').waitFor({timeout:readyTimeout});
+            await page.locator('[data-jongno-state="ready"]').waitFor({timeout:readyTimeout});
             await page.waitForTimeout(2000);
             const dimensions=await page.locator('canvas.campus-webgl').boundingBox();
             assert.equal(Math.round(dimensions.width),viewport.width);
