@@ -68,3 +68,11 @@ VWorld 중심선을 도로 면으로 만드는 생성기에 지형을 따라가�
 Linux에서 `npm run build:worker`로 OpenNext 산출물 8,717개를 검사했고 키 일치·환경파일·심볼릭 링크가 없었다. 별도 Wrangler `deploy --dry-run` 성공(압축 Worker 약 946.8 KiB). 26 MiB 검사 파일로 `.assetsignore`가 Blender·로컬 설정·Python 산출물 등을 제외하는지 확인했고, 대조군인 동일 크기 GLB 파일은 크기 제한으로 거절됐다. 이는 실제 업로드가 아니다. Node 전체 실행 164 통과, 부분 체크아웃에 전국 GIS/수목 fixture가 없어 11건 미완료로 집계했다. 보행·종로구 관련 검증은 앞 절의 테스트 범위다.
 
 Cloudflare의 기존 운영 route는 Worker에 그대로 연결돼 있었다. Workers Builds 설정 및 대상 Worker용 배포 토큰이 없음을 읽기 API에서 확인했다. 연결용 OAuth는 새 토큰 발급 권한이 없었고, 브라우저 대시보드 로그인도 403으로 거절됐다. 이번 확인에서 GitHub 연동 설정이나 운영 Worker 버전은 바뀌지 않았다. [자동 배포 설정·확인 절차](../deployment/sejong-workers-builds.md)를 별도로 남긴다. 실제 Cloudflare build와 새 production 버전은 아직 확인되지 않았다.
+
+## 16:24 KST · 새 버전 운영 전환 (API 수동 배포)
+
+대시보드 로그인 대신 이미 연결된 Cloudflare API로 같은 Worker에 새 버전을 만들고 트래픽을 전환했다. 정확한 main `8da6e73`에서 원본 정적 파일을 모두 포함해 Linux OpenNext로 빌드했다. 산출물 11,033개를 검사했고, 포함된 정적 자산은 8,593개 / 1,414,235,318바이트였다. Blender 원본 세 파일과 제어 파일은 웹 자산 매니페스트에서 제외했다. Cloudflare가 중복을 제거해 변경·미등록 자산 29개(3,666,061바이트)만 업로드했다. 전체 Node 시험 183/183 통과, Wrangler dry run 통과, 종로구 manifest가 가리키는 6,123개 GLB가 모두 빌드에 존재했다.
+
+Worker 버전 `cfcd9214-a395-4934-accc-9f9bcf30082f`에 커밋 SHA를 붙였다. 기존 서비스·자산 바인딩과 Cache-Control 규칙을 확인한 뒤, 16:24:36 KST 배포 `8eff1bbf-19eb-4b70-aad6-793233b6d5aa`로 100% 전환했다. 기존 운영 route, 도메인, Access 정책은 바꾸지 않았다. 운영의 `/`, `/explore`, `/map`, 모델 목록 및 GLB 표본은 모두 HTTP 200, manifest/GLB 및 운영 HTML이 가리킨 JavaScript 표본은 빌드 파일과 일치했다. 브라우저에서 모든 보행 경로를 다시 검증하진 않았다.
+
+**자동 배포 상태는 별개다.** 배포 이력의 소스는 API였고, Workers Builds 트리거는 0개다. 연결에는 기존 Worker 버전을 배포할 권한은 있지만 Workers Builds용 새 배포 토큰을 발급할 권한이 없다. [main 자동 연결 설정](../deployment/sejong-workers-builds.md)은 준비해 뒀으나 실제 등록과 push 자동 감지는 아직 검증하지 못했다. GitHub Actions는 사용하지 않았다. 이번 기록 커밋은 문서만 변경한다.
