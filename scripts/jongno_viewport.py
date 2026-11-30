@@ -66,12 +66,16 @@ def install(root, budget=64):
         active = {key for key in ranked[:budget] if sum((a-b)**2 for a,b in zip(centers[key],focus)) < 1100**2}
         for tile, instance in instances.items():
             hidden = tile not in active
-            instance.hide_viewport = hidden
-            instance.hide_render = hidden
+            if instance.hide_viewport != hidden:
+                instance.hide_viewport = hidden
+            if instance.hide_render != hidden:
+                instance.hide_render = hidden
         for obj, ids in fallback:
             hidden = bool(ids) and ids.issubset(active)
-            obj.hide_viewport = hidden
-            obj.hide_render = hidden
+            if obj.hide_viewport != hidden:
+                obj.hide_viewport = hidden
+            if obj.hide_render != hidden:
+                obj.hide_render = hidden
         keep_images = set().union(*(tile_images[k] for k in active)) if active else set()
         release = set().union(*(tile_images[k] for k in previous-active)) if previous-active else set()
         for image in release-keep_images:
