@@ -29,7 +29,8 @@ const readyTimeout=Number(process.env.IMMERSIVE_READY_TIMEOUT_MS||120000);
             const dimensions=await page.locator('canvas.campus-webgl').boundingBox();
             assert.equal(Math.round(dimensions.width),viewport.width);
             assert.equal(Math.round(dimensions.height),viewport.height);
-            assert.equal(await page.locator('header:visible,footer:visible,button:visible').count(),0);
+            assert.equal(await page.locator('header:visible,footer:visible').count(),0);
+            assert.equal(await page.getByRole("button",{name:"여기에서 걷기"}).count(),1);
             assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
             if(name==='desktop'){
                 await page.locator('.viewer-canvas').focus();

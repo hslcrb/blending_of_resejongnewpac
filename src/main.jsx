@@ -14,7 +14,7 @@ import { walkKeyForEvent } from './walkKeys.js';
 import { focusOrbitAt } from './orbitFocus.js';
 import { rearGroundHeight } from './rearGround.js';
 import { surroundingsGroundHeight } from './surroundingsGround.js';
-import { hideOldPavilionInterior, installSTheatrePatch, NORTH_AXIS_ID, publicAxisWalkStart } from './publicAxis.js';
+import { hideOldPavilionInterior, installSTheatrePatch, NORTH_AXIS_ID, northAxisHeight as publicNorthHeight, publicAxisWalkStart } from './publicAxis.js';
 import { surroundingsView } from './surroundingsViews.js';
 import { createSpatialModelStreamer, validateStreamManifest } from './modelStreaming.js';
 import { disposeModelResources, shouldCastModelShadow } from './modelResources.js';
@@ -45,6 +45,7 @@ import { ALL_ADMIN_REGIONS, regionCodeFromName, regionCodeFromBuilding } from '.
 import { createEmbedBridge } from './embedBridge.js';
 import { latLonTo5186, geoToWorld, worldToGeo } from './mapProjection.js';
 import { createJongnoLayer } from './jongnoLayer.js';
+import { createJongnoWalk } from './jongnoWalk.js';
 
 const EMPTY_NATIONAL_LAYERS = Object.freeze([]);
 const ROAD_LAYERS = Object.freeze(['expressway','national','local']);
@@ -112,7 +113,7 @@ function MoveButton({ direction, label, symbol, setHeld }) {
     );
 }
 
-export function BuildingViewer({ immersive = false, skyMode, mode, view, viewerRef, onStatusChange, onWeatherChange, area, sight, magnifier, onAreaStatus, onStart, onInspection, onInspectionState, onProjection, mapProvider, onMapStatus, locationRequest, boundaries, allRegions, onGeographyStatus, overviewRequest, nationalSource, nationalLayers, onNationalStatus, roadSource, roadLayers, roadMode, onRoadStatus, onTheatreState }) {
+export function BuildingViewer({ immersive = false, skyMode, mode, view, viewerRef, onStatusChange, onWeatherChange, area, sight, magnifier, onAreaStatus, onStart, onInspection, onInspectionState, onProjection, mapProvider, onMapStatus, locationRequest, boundaries, allRegions, onGeographyStatus, overviewRequest, nationalSource, nationalLayers, onNationalStatus, roadSource, roadLayers, roadMode, onRoadStatus, onTheatreState, onWalkModeChange, onStreetWalkStatus }) {
     const skyModeRef = useRef(skyMode);
     skyModeRef.current = skyMode;
     const containerRef = useRef(null);
@@ -174,6 +175,14 @@ export function BuildingViewer({ immersive = false, skyMode, mode, view, viewerR
         let areaNow = 'local';
         let basemap = null;
         let jongno = null, districtReady = false;
+        const streetWalk = immersive ? createJongnoWalk(
+            () => jongno?.group,
+            () => jongno?.group.userData.jongnoBoundaryRings,
+        ) : null;
+        // Campus collision stays authoritative for its surveyed buildings, steps
+        // and interior doorways. District geometry extends rather than replaces it.
+        const inCampus = (x,z,inset=0) => x >= (SHOW_SURROUNDINGS?-160:-75)+inset && x <= (SHOW_SURROUNDINGS?239:80.6)-inset
+            && z >= -166+inset && z <= (SHOW_SURROUNDINGS?160:78)-inset;
         const hideReplacedDistrictContext = root => root?.traverse(object => {
             const name=object.userData?.name||object.name.replaceAll('_',' ');
             if (/^(Embassy -|KT West -|Kyobo |North historical museum -|GIS west building|GIS south building)/.test(name)) object.visible=false;
@@ -391,6 +400,8 @@ export function BuildingViewer({ immersive = false, skyMode, mode, view, viewerR
         let userAdjusted = false;
         let gestureActive = false;
         let savedOrbit = null;
+        let streetRequest = null;
+        let feetHeight = null;
         let yaw = 0;
         let pitch = 0.1;
         let lastTime = 0;
@@ -485,6 +496,8 @@ export function BuildingViewer({ immersive = false, skyMode, mode, view, viewerR
 
         const resetWalk = () => {
             theatre?.reset();
+            streetRequest = null;
+            feetHeight = null;
             camera.position.copy(WALK_START);
             yaw = 0;
             pitch = 0.1;
@@ -528,16 +541,35 @@ export function BuildingViewer({ immersive = false, skyMode, mode, view, viewerR
                     fitView('perspective');
                 }
             }
+            container.dataset.walkMode = modeNow;
+            onWalkModeChange?.(modeNow);
+            onStreetWalkStatus?.('idle');
             scheduleNational();
+            return true;
+        };
+
+        const walkFromView = () => {
+            if(!streetWalk || modeNow!=='orbit' || !sceneRef.current?.size)return;
+            const x=controls.target.x,z=controls.target.z;
+            if(inCampus(x,z)){setMode('walk');return;}
+            const direction=camera.getWorldDirection(new THREE.Vector3());
+            streetRequest={x,z,yaw:Math.atan2(-direction.x,-direction.z),expires:performance.now()+7000};
+            onStreetWalkStatus?.('loading');
+        };
+        const adjustWalkLook = (dx,dy) => {
+            yaw -= dx * 0.0035;
+            pitch = THREE.MathUtils.clamp(pitch - dy * 0.0035, -1.2, 1.2);
+            camera.rotation.set(pitch, yaw, 0, 'YXZ');
         };
 
         const handleKeyDown = (event) => {
             if (!sceneRef.current?.size) return;
-            if (immersive && event.code === 'KeyF' && !event.repeat) {
-                setMode(modeNow === 'walk' ? 'orbit' : 'walk'); event.preventDefault(); return;
+            if (immersive && !event.altKey && !event.ctrlKey && !event.metaKey && event.code === 'KeyF' && !event.repeat) {
+                if(modeNow==='walk')setMode('orbit');else walkFromView();
+                event.preventDefault(); return;
             }
-            if (immersive && event.key === 'Escape') { setMode('orbit'); event.preventDefault(); return; }
-            if (immersive && event.code === 'KeyH') { setMode('orbit'); fitView('perspective'); return; }
+            if (immersive && event.key === 'Escape') { streetRequest=null; onStreetWalkStatus?.('idle'); setMode('orbit'); event.preventDefault(); return; }
+            if (immersive && !event.altKey && !event.ctrlKey && !event.metaKey && event.code === 'KeyH') { streetRequest=null; onStreetWalkStatus?.('idle'); setMode('orbit'); fitView('perspective'); event.preventDefault(); return; }
             if (modeNow === 'walk') {
                 const key = walkKeyForEvent(event);
                 if (key === 'shift') {
@@ -593,11 +625,9 @@ export function BuildingViewer({ immersive = false, skyMode, mode, view, viewerR
         const pointerMove = (event) => {
             if (modeNow !== 'walk' || dragging?.id !== event.pointerId) return;
             if(Math.hypot(event.clientX-dragging.startX,event.clientY-dragging.startY)>5)dragging.moved=true;
-            yaw -= (event.clientX - dragging.x) * 0.0035;
-            pitch = THREE.MathUtils.clamp(pitch - (event.clientY - dragging.y) * 0.0035, -1.2, 1.2);
+            adjustWalkLook(event.clientX - dragging.x,event.clientY - dragging.y);
             dragging.x = event.clientX;
             dragging.y = event.clientY;
-            camera.rotation.set(pitch, yaw, 0, 'YXZ');
         };
         const pointerEnd = (event) => {
             if (dragging?.id === event.pointerId) { const click=!dragging.moved && event.type!=='pointercancel';dragging=null;if(click)theatre?.pick(event,renderer.domElement); }
@@ -716,7 +746,7 @@ export function BuildingViewer({ immersive = false, skyMode, mode, view, viewerR
             scheduleNational();
             onAreaStatus('전국 행정동과 문화시설 후보 · 전국 건물 변경분과 서울 건물 자료');
         };
-        sceneRef.current = { refreshSky, getWalkState:()=>({position:camera.position.toArray(),yaw,pitch,mode:modeNow,held:[...held],visible:viewerVisible,ready:Boolean(sceneRef.current?.size),lastFrame:lastTime}), setNationalBuildingFeatures: value => { nationalBuildingFeatures = value; explorer?.setChangeFeatures(value); }, fitView, setMode, resetWalk, handleKeyDown, handleKeyUp, clearInput, setHeld, setAreaView, setTools, focusLocation, showNational, setGeographyOptions, inspectGeography, cancelPendingFocus: () => {focusSequence++;regionGeneration++;window.clearTimeout(regionTimer);}, retryGeography: () => geography?.retry(), setMapProvider: value => basemap?.setProvider(value), retryMap: () => basemap?.retry(), inspectCenter: () => explorer?.center(), setNationalOptions, refreshNational: scheduleNational, inspectNational, inspectRoads, retryNational: () => setNationalOptions(), retryRoads: () => setNationalOptions() };
+        sceneRef.current = { refreshSky, getWalkState:()=>({position:camera.position.toArray(),yaw,pitch,mode:modeNow,held:[...held],visible:viewerVisible,ready:Boolean(sceneRef.current?.size),lastFrame:lastTime}), setNationalBuildingFeatures: value => { nationalBuildingFeatures = value; explorer?.setChangeFeatures(value); }, fitView, setMode, walkFromView, cancelStreetWalk:()=>{streetRequest=null;onStreetWalkStatus?.('idle');}, resetWalk, handleKeyDown, handleKeyUp, clearInput, setHeld, setAreaView, setTools, focusLocation, showNational, setGeographyOptions, inspectGeography, cancelPendingFocus: () => {focusSequence++;regionGeneration++;window.clearTimeout(regionTimer);}, retryGeography: () => geography?.retry(), setMapProvider: value => basemap?.setProvider(value), retryMap: () => basemap?.retry(), inspectCenter: () => explorer?.center(), setNationalOptions, refreshNational: scheduleNational, inspectNational, inspectRoads, retryNational: () => setNationalOptions(), retryRoads: () => setNationalOptions() };
         viewerRef.current = sceneRef.current;
 
         // 주 건물은 먼저, 주변 세부는 공간별로 내려받습니다. / Load core first and stream spatial detail separately.
@@ -1000,7 +1030,42 @@ export function BuildingViewer({ immersive = false, skyMode, mode, view, viewerR
                 renderer.setPixelRatio(pixelRatio);
                 renderer.setSize(container.clientWidth, container.clientHeight);
             }
+            if(streetRequest&&modeNow==='orbit') {
+                const destination=streetRequest;
+                streetWalk.update(destination.x,destination.z);
+                const found=streetWalk.spawn(destination.x,destination.z);
+                if(found){
+                    setMode('walk');
+                    feetHeight=found.y;
+                    camera.position.set(found.x,found.y+1.7,found.z);
+                    yaw=destination.yaw;pitch=0;
+                    onStreetWalkStatus?.('idle');
+                } else if(time>=destination.expires){
+                    streetRequest=null;
+                    onStreetWalkStatus?.('unavailable');
+                }
+            }
             if (modeNow === 'walk') {
+                if(streetWalk&&!inCampus(camera.position.x,camera.position.z,30))streetWalk.update(camera.position.x,camera.position.z);
+                const campusPath = (x,z) => inCampus(x,z)||(axis.north&&x>=239&&publicNorthHeight(x,z)!==null);
+                const tryMove = (x,z) => {
+                    const next={x,z};
+                    const base=(a,b)=>canWalk(a,b,SHOW_SURROUNDINGS,axis);
+                    if(!streetWalk){
+                        if(!theatre?.canMove(camera.position,next,base))return;
+                    }else if(campusPath(x,z)){
+                        const theatreNearby=theatre?.isInside(camera.position)||theatre?.isInside(next);
+                        if(!(theatreNearby?theatre.canMove(camera.position,next,base):base(x,z)))return;
+                        if(feetHeight!==null&&Math.abs(groundHeight(x,z,axis)-feetHeight)>.38)return;
+                        feetHeight=null;
+                    }else{
+                        const from=feetHeight??groundHeight(camera.position.x,camera.position.z,axis);
+                        const y=streetWalk.step(x,z,from);
+                        if(y===null)return;
+                        feetHeight=y;
+                    }
+                    camera.position.x=x;camera.position.z=z;
+                };
                 const turn = (held.has('arrowleft') ? 1 : 0) - (held.has('arrowright') ? 1 : 0);
                 yaw += turn * dt * 1.55;
                 const forward = (held.has('w') || held.has('arrowup') || touchHeld.has('forward') ? 1 : 0)
@@ -1011,15 +1076,16 @@ export function BuildingViewer({ immersive = false, skyMode, mode, view, viewerR
                     const direction = new THREE.Vector3(-Math.sin(yaw) * forward + Math.cos(yaw) * side, 0, -Math.cos(yaw) * forward - Math.sin(yaw) * side).normalize();
                     // 걷기와 빠른 이동 모두 작은 단위로 나눠 충돌을 확인합니다. / Substep both walking speeds for collision checks.
                     const speed = held.has('shift') ? WALK_FAST_SPEED : WALK_SPEED;
-                    const steps = walkSubsteps(motionDt,speed);
-                    const dx = direction.x * motionDt * speed / steps;
-                    const dz = direction.z * motionDt * speed / steps;
+                    const elapsed = immersive ? dt : motionDt;
+                    const steps = walkSubsteps(elapsed,speed);
+                    const dx = direction.x * elapsed * speed / steps;
+                    const dz = direction.z * elapsed * speed / steps;
                     for (let i = 0; i < steps; i += 1) {
-                        if (theatre.canMove(camera.position,{x:camera.position.x+dx,z:camera.position.z},(x,z)=>canWalk(x,z,SHOW_SURROUNDINGS,axis))) camera.position.x += dx;
-                        if (theatre.canMove(camera.position,{x:camera.position.x,z:camera.position.z+dz},(x,z)=>canWalk(x,z,SHOW_SURROUNDINGS,axis))) camera.position.z += dz;
+                        if(dx)tryMove(camera.position.x+dx,camera.position.z);
+                        if(dz)tryMove(camera.position.x,camera.position.z+dz);
                     }
                 }
-                if(!theatre?.isSitting())camera.position.y=(theatre?.isInside(camera.position)?theatre.floor(camera.position):groundHeight(camera.position.x,camera.position.z,axis))+1.7;
+                if(!theatre?.isSitting())camera.position.y=(feetHeight??(theatre?.isInside(camera.position)?theatre.floor(camera.position):groundHeight(camera.position.x,camera.position.z,axis)))+1.7;
                 camera.rotation.set(pitch, yaw, 0, 'YXZ');
             } else {
                 controls.update();
@@ -1103,7 +1169,7 @@ export function BuildingViewer({ immersive = false, skyMode, mode, view, viewerR
             renderer.domElement.remove();
             viewerRef.current = null;
         };
-    }, [onStatusChange, onWeatherChange, onAreaStatus, onStart, onInspection, onInspectionState, onProjection, onMapStatus, onGeographyStatus, nationalSource, onNationalStatus, roadSource, onRoadStatus, onTheatreState, viewerRef]);
+    }, [onStatusChange, onWeatherChange, onAreaStatus, onStart, onInspection, onInspectionState, onProjection, onMapStatus, onGeographyStatus, nationalSource, onNationalStatus, roadSource, onRoadStatus, onTheatreState, onWalkModeChange, onStreetWalkStatus, viewerRef]);
 
     useEffect(() => { sceneRef.current?.setAreaView(area); }, [area]);
     useEffect(() => { sceneRef.current?.setMapProvider(mapProvider); }, [mapProvider]);
@@ -1126,7 +1192,7 @@ export function BuildingViewer({ immersive = false, skyMode, mode, view, viewerR
                 onKeyDown={(event) => sceneRef.current?.handleKeyDown(event)}
                 onKeyUp={(event) => sceneRef.current?.handleKeyUp(event)}
                 onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) sceneRef.current?.clearInput(); }}
-                aria-label={mode === 'walk' ? '광장과 로비 걷기. WASD로 이동하고 방향키로 전진과 회전, Shift를 함께 누르면 빠르게 이동합니다. 화면을 드래그해 둘러봅니다.' : '건축 모형. 드래그 또는 방향키로 회전하고 스크롤로 확대합니다.'}
+                aria-label={immersive ? '세종문화회관과 종로 3D. F로 걷기 전환, Escape로 자유 시점, H로 처음 시점, WASD로 이동.' : mode === 'walk' ? '광장과 로비 걷기. WASD로 이동하고 방향키로 전진과 회전, Shift를 함께 누르면 빠르게 이동합니다. 화면을 드래그해 둘러봅니다.' : '건축 모형. 드래그 또는 방향키로 회전하고 스크롤로 확대합니다.'}
             />
             {!immersive && mode === 'walk' && (
                 <div className="walk-pad" aria-label="걷기 이동 조작">

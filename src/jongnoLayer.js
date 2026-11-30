@@ -128,7 +128,7 @@ export function createJongnoLayer({scene,camera,loadGltf,onReady=()=>{},loadDist
             inflight.set(chunk.id,chunk);
             loadGltf(chunk.url,{signal:controller.signal}).then(gltf=>{
                 if(destroyed||!desired.has(chunk.id)||!catalog.has(chunk.id)||signature(catalog.get(chunk.id))!==signature(chunk)){disposeModelResources(gltf.scene);return;}
-                decorate(gltf.scene);group.add(gltf.scene);
+                decorate(gltf.scene);gltf.scene.userData.jongnoKind=chunk.kind;gltf.scene.userData.jongnoBounds=chunk.bounds;group.add(gltf.scene);
                 const old=loaded.get(chunk.id);if(old){old.root.removeFromParent();disposeModelResources(old.root);}
                 loaded.set(chunk.id,{root:gltf.scene,signature:signature(chunk),chunk,lastNeeded:now});
                 syncVisibility();
@@ -144,6 +144,7 @@ export function createJongnoLayer({scene,camera,loadGltf,onReady=()=>{},loadDist
             if(!response.ok)throw new Error('Jongno model unavailable');
             const manifest=validateJongnoManifest(await response.json());
             const nextBoundaryKey=JSON.stringify(manifest.boundaryRings||[]);
+            group.userData.jongnoBoundaryRings=manifest.boundaryRings||null;
             if(nextBoundaryKey!==boundaryKey){
                 const mask=boundaryMask(manifest.boundaryRings);
                 uniforms.jongnoMask.value?.dispose();uniforms.jongnoMask.value=mask?.texture||null;
