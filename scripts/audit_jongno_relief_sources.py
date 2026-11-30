@@ -35,13 +35,33 @@ def audit(root, manifest):
                 size=gltf['accessors'][idx]['count']
                 if size<3 or size%3:raise ValueError('Invalid triangle accessor size')
                 return size//3
+            def duplicate_index_faces(p):
+                if 'indices' not in p:
+                    return 0
+                a=gltf['accessors'][p['indices']]
+                view=gltf['bufferViews'][a['bufferView']]
+                if view.get('buffer',0)!=0 or a.get('sparse') or 'EXT_meshopt_compression' in view.get('extensions',{}):
+                    raise ValueError('Unsupported index encoding for coverage accounting')
+                code={5121:'B',5123:'H',5125:'I'}[a['componentType']]
+                unit=struct.calcsize(code)
+                begin=28+n+view.get('byteOffset',0)+a.get('byteOffset',0)
+                stride=view.get('byteStride',unit)
+                count=a['count']
+                if count and (count-1)*stride+a.get('byteOffset',0)+unit>view['byteLength']:
+                    raise ValueError('Out-of-bounds index accessor')
+                if stride==unit:
+                    indices=struct.unpack_from('<'+code*count,raw,begin)
+                else:
+                    indices=tuple(struct.unpack_from('<'+code,raw,begin+j*stride)[0] for j in range(count))
+                faces={tuple(sorted(indices[k:k+3])) for k in range(0,count,3)}
+                return count//3-len(faces)
             def has_photo(p):
                 mat=p.get('material')
                 if mat is None or 'TEXCOORD_0' not in p['attributes']:
                     return False
                 return isinstance(gltf['materials'][mat].get('pbrMetallicRoughness',{}).get('baseColorTexture'),dict)
             record.update(bytes=len(raw),sha256=digest,triangles=sum(map(triangles,prim)),
-                          uv_primitives=sum('TEXCOORD_0' in p['attributes'] for p in prim),
+                          duplicate_index_faces=sum(map(duplicate_index_faces,prim)),uv_primitives=sum('TEXCOORD_0' in p['attributes'] for p in prim),
                           photo_primitives=sum(has_photo(p) for p in prim),primitives=len(prim))
         except (OSError,ValueError,KeyError,IndexError,struct.error) as exc:
             record['error']=str(exc)

@@ -69,8 +69,15 @@ def main():
             receipt=json.loads((batch/'facade-receipt.json').read_text())
             expected={Path(row['file']).name:row['triangles'] for row in selected}
             got={row['input']:row['source_triangles'] for row in receipt['tiles']}
-            if got!=expected or (batch/'jongno-facade-review.blend').stat().st_size<=0:
+            duplicates={Path(row['file']).name:row['duplicate_index_faces'] for row in selected}
+            exact_files=got.keys()==expected.keys()
+            coverage=exact_files and all(got[k]==expected[k]-duplicates[k] or got[k]==expected[k] for k in expected)
+            if not coverage or (batch/'jongno-facade-review.blend').stat().st_size<=0:
                 raise SystemExit(f'Geometry coverage mismatch in batch {idx}: '+str({key:(expected.get(key),got.get(key)) for key in expected.keys()|got.keys() if expected.get(key)!=got.get(key)}))
+            for row in receipt['tiles']:
+                row['indexed_triangles']=expected[row['input']]
+                row['exact_duplicate_index_faces']=duplicates[row['input']]
+            (batch/'facade-receipt.json').write_text(json.dumps(receipt,indent=2)+'\n')
             (batch/'source-signature.json').write_text(json.dumps(signature,indent=2)+'\n')
             batch.rename(target)
         total+=len(selected)
