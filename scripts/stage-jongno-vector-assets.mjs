@@ -1,15 +1,17 @@
 // Verify a complete portable export and stage only generated assets, never overwrite public originals.
 import {createHash} from 'node:crypto';
-import {copyFile,link,lstat,mkdir,readFile,writeFile} from 'node:fs/promises';
-import {resolve,dirname} from 'node:path';
+import {copyFile,link,lstat,mkdir,readFile,realpath,writeFile} from 'node:fs/promises';
+import {basename,dirname,isAbsolute,relative,resolve,sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {assertJongnoVectorProvenance} from './jongno-vector-provenance.mjs';
 import {vectorAssetFilename,vectorAssetURL} from '../src/jongnoVectorAssetPath.js';
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const [sourceArg,outArg]=process.argv.slice(2);
 if(!sourceArg||!outArg)throw Error('Usage: node scripts/stage-jongno-vector-assets.mjs EXPORT_DIR EMPTY_STAGE_DIR');
-const from=resolve(sourceArg), out=resolve(outArg);
-if(out===root||out.startsWith(root+'/'))throw Error('Stage outside the Git checkout');
+const from=await realpath(sourceArg), target=resolve(outArg);
+const out=resolve(await realpath(dirname(target)),basename(target));
+const inside=relative(await realpath(root),out);
+if(!inside||!isAbsolute(inside)&&inside!=='..'&&!inside.startsWith('..'+sep))throw Error('Stage outside the Git checkout');
 const sourceBytes=await readFile(resolve(root,'public/model/jongno-vworld/manifest.json'));
 const manifest=JSON.parse(sourceBytes), report=JSON.parse(await readFile(resolve(from,'results.json'))), baked=JSON.parse(await readFile(resolve(from,'export-manifest.json')));
 const sha=data=>createHash('sha256').update(data).digest('hex');

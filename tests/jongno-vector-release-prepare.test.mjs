@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,mkdir,rm} from 'node:fs/promises';
+import {mkdtemp,mkdir,rm,symlink} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {prepareJongnoVectorRelease} from '../scripts/prepare-jongno-vector-release.mjs';
@@ -43,4 +43,12 @@ test('does not stage a release inside the source checkout or replace an existing
     await assert.rejects(()=>prepareJongnoVectorRelease({...f,work:join(f.root,'bad'),run:async()=>{}}),/outside/i);
     await mkdir(f.work);
     await assert.rejects(()=>prepareJongnoVectorRelease({...f,run:async()=>{}}),{code:'EEXIST'});
+});
+
+test('canonical path checks reject a release directory redirected into Git',async t=>{
+    if(process.platform==='win32')return t.skip('symlink permissions may vary');
+    const f=await input(t);
+    const alias=join(f.source,'outside');
+    await symlink(f.root,alias,'dir');
+    await assert.rejects(()=>prepareJongnoVectorRelease({...f,work:join(alias,'bad'),run:async()=>{}}),/outside/i);
 });

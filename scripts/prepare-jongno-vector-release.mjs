@@ -1,7 +1,7 @@
 // Build and dry-run a local Jongno Worker candidate. It cannot publish remotely.
 import {spawn} from 'node:child_process';
 import {mkdir,realpath} from 'node:fs/promises';
-import {basename,dirname,resolve} from 'node:path';
+import {basename,dirname,isAbsolute,relative,resolve,sep} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 
 function runLocal(step,args,{command=process.execPath,...options}){
@@ -18,7 +18,9 @@ export async function prepareJongnoVectorRelease({
 }){
     const project=await realpath(root), exports=await realpath(source);
     const destination=resolve(work), workRoot=resolve(await realpath(dirname(destination)),basename(destination));
-    if(workRoot===project||workRoot.startsWith(project+'/'))throw Error('Place release work outside the repository');
+    const inside=relative(project,workRoot);
+    if(!inside||!isAbsolute(inside)&&inside!=='..'&&!inside.startsWith('..'+sep))
+        throw Error('Place release work outside the repository');
     await mkdir(workRoot);
     const stage=resolve(workRoot,'stage'), home=resolve(workRoot,'wrangler-home'), dry=resolve(workRoot,'dry-run');
     await mkdir(home);
