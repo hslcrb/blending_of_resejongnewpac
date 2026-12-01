@@ -125,7 +125,13 @@ export function createJongnoLayer({scene,camera,loadGltf,onReady=()=>{},onProgre
         const {min,max}=chunk.bounds,{x,y,z}=camera.position;
         return Math.hypot(Math.max(min[0]-x,0,x-max[0]),Math.max(min[1]-y,0,y-max[1]),Math.max(min[2]-z,0,z-max[2]));
     }
-    const priority=chunk=>(chunk.kind==='terrain'||chunk.kind==='district_terrain'?-1e12:!isActual(chunk)?-500:50)+distance(chunk);
+    function priority(chunk){
+        const d=distance(chunk);
+        if(chunk.kind==='terrain'||chunk.kind==='district_terrain')return -1e12+d;
+        if(chunk.kind==='covered_buildings_fallback')
+            return d<=250 ? d-500 : d+250;
+        return d+(isActual(chunk)?50:-500);
+    }
     function remove(id) {const item=loaded.get(id);if(item){disposeModelResources(item.root);loaded.delete(id);}}
     function syncVisibility() {
         for(const item of loaded.values())if(item.chunk.kind==='covered_buildings_fallback'){

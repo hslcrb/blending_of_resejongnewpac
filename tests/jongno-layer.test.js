@@ -164,3 +164,23 @@ test('a city-size pending queue scores each chunk once per camera selection',asy
         assert.ok(distanceReads<=chunks.length*2, 'excess camera distance calculations: '+distanceReads);
     }finally{stream.dispose();globalThis.fetch=originalFetch;}
 });
+
+test('near geometry is requested before the remote coarse backlog without dropping that backlog',async()=>{
+    const originalFetch=globalThis.fetch, scene=new THREE.Scene(), camera=new THREE.PerspectiveCamera();
+    const terrain=chunk('terrain','district_terrain',5000),near=chunk('near-real','textured_building',30);
+    const closerCoarse={...chunk('near-coarse','covered_buildings_fallback',22),fallbackFor:[near.id]};
+    const farCoarse=Array.from({length:12},(_,i)=>chunk('far-'+i,'covered_buildings_fallback',340+i*11));
+    globalThis.fetch=async()=>({ok:true,json:async()=>manifest([terrain,near,closerCoarse,...farCoarse])});
+    const order=[];
+    const stream=createJongnoLayer({scene,camera,loadGltf:async url=>{
+        order.push(url);
+        return {scene:url===near.url?tileMesh():new THREE.Group()};
+    }});
+    try{
+        stream.update(0);await waitUntil(()=>stream.group.userData.loadedChunks===15);
+        assert.equal(order[0],terrain.url);
+        assert.ok(order.indexOf(closerCoarse.url)<order.indexOf(near.url));
+        assert.ok(order.indexOf(near.url)<order.indexOf(farCoarse[0].url));
+        assert.ok(farCoarse.every(c=>order.includes(c.url)));
+    }finally{stream.dispose();globalThis.fetch=originalFetch;}
+});
