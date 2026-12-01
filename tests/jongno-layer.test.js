@@ -128,7 +128,8 @@ test('a failed vector conversion keeps coarse coverage and never mounts the phot
 
 test('pre-baked vector GLBs stream as actual detail without a second photo conversion',async()=>{
     const originalFetch=globalThis.fetch,scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera();
-    const baked={...chunk('real-vector','building_vector'),url:'/model/jongno-vector/real-vector.glb'};
+    const hash='a'.repeat(64);
+    const baked={...chunk('real-vector','building_vector'),sha256:hash,url:'/model/jongno-vector/real-vector--'+hash+'.glb'};
     const fallback={...chunk('fallback','covered_buildings_fallback'),fallbackFor:[baked.id]};
     globalThis.fetch=async()=>({ok:true,json:async()=>manifest([fallback,baked])});
     const nodes=new Map();
@@ -183,4 +184,13 @@ test('near geometry is requested before the remote coarse backlog without droppi
         assert.ok(order.indexOf(near.url)<order.indexOf(farCoarse[0].url));
         assert.ok(farCoarse.every(c=>order.includes(c.url)));
     }finally{stream.dispose();globalThis.fetch=originalFetch;}
+});
+
+test('a revised building vector cannot resolve behind its older browser cache URL',()=>{
+    const a='a'.repeat(64), b='b'.repeat(64);
+    const tile={...chunk('real-cache','building_vector'),sha256:a,url:'/model/jongno-vector/real-cache--'+a+'.glb'};
+    assert.equal(validateJongnoManifest(manifest([tile])).chunks[0].url,tile.url);
+    assert.throws(()=>validateJongnoManifest(manifest([{...tile,sha256:b}])),/vector/i);
+    const updated={...tile,sha256:b,url:'/model/jongno-vector/real-cache--'+b+'.glb'};
+    assert.notEqual(validateJongnoManifest(manifest([updated])).chunks[0].url,tile.url);
 });

@@ -4,6 +4,7 @@ import {copyFile,link,lstat,mkdir,readFile,writeFile} from 'node:fs/promises';
 import {resolve,dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {assertJongnoVectorProvenance} from './jongno-vector-provenance.mjs';
+import {vectorAssetFilename,vectorAssetURL} from '../src/jongnoVectorAssetPath.js';
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const [sourceArg,outArg]=process.argv.slice(2);
 if(!sourceArg||!outArg)throw Error('Usage: node scripts/stage-jongno-vector-assets.mjs EXPORT_DIR EMPTY_STAGE_DIR');
@@ -31,13 +32,13 @@ for(const photo of photos){
  const input=resolve(from,'glb',x.file), stat=await lstat(input);
  if(!stat.isFile()||stat.size!==x.bytes)throw Error('Missing local vector GLB '+x.id);
  if(sha(await readFile(input))!==x.sha256)throw Error('Vector GLB hash mismatch '+x.id);
- const dest=resolve(vectorDir,x.file);
+ const dest=resolve(vectorDir,vectorAssetFilename(photo.id,x.sha256));
  try{await link(input,dest)}catch(error){if(error.code!=='EXDEV')throw error;await copyFile(input,dest);}
  bytes+=x.bytes;priorBytes+=photo.bytes;
 }
 const next={...manifest,vectorEvidence:{sourceManifestSha256,exportCount:photos.length,bytes,priorBytes},
  chunks:manifest.chunks.map(c=>{if(!isPhoto(c))return c;const x=index.get(c.id),s=stats.get(c.id);return {...c,kind:'building_vector',
-    url:'/model/jongno-vector/'+x.file,bytes:x.bytes,sha256:x.sha256,vectorFaces:x.faces,sourceFaces:s.sourceTriangles,featureCount:s.featureCount,reliefFeatureCount:s.reliefFeatureCount,displacedVertices:s.displacedVertices};})};
+    url:vectorAssetURL(c.id,x.sha256),bytes:x.bytes,sha256:x.sha256,vectorFaces:x.faces,sourceFaces:s.sourceTriangles,featureCount:s.featureCount,reliefFeatureCount:s.reliefFeatureCount,displacedVertices:s.displacedVertices};})};
 const manifestDir=resolve(out,'model/jongno-vworld');
 await mkdir(manifestDir,{recursive:true});
 await writeFile(resolve(manifestDir,'manifest.json'),JSON.stringify(next,null,2)+'\n',{flag:'wx'});

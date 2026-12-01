@@ -3,6 +3,7 @@ import {createHash} from 'node:crypto';
 import {copyFile,lstat,link,mkdir,readFile,readdir,rename} from 'node:fs/promises';
 import {dirname,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {vectorAssetFilename,vectorAssetURL} from '../src/jongnoVectorAssetPath.js';
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const [arg]=process.argv.slice(2);
 if(!arg)throw Error('Usage: node scripts/apply-jongno-vector-worker-assets.mjs STAGED_VECTOR_DIR');
@@ -13,7 +14,7 @@ const staged=resolve(from,'jongno-vworld/manifest.json');
 const files=await readdir(resolve(from,'jongno-vector'),{withFileTypes:true});
 const current=await readFile(old), next=JSON.parse(await readFile(staged));
 const evidence=next.vectorEvidence, contentHash=bytes=>createHash('sha256').update(bytes).digest('hex');
-const vector=new Map(next.chunks.filter(c=>c.kind==='building_vector').map(c=>[c.id+'.glb',c]));
+const vector=new Map(next.chunks.filter(c=>c.kind==='building_vector').map(c=>[vectorAssetFilename(c.id,c.sha256),c]));
 if(!evidence||contentHash(current)!==evidence.sourceManifestSha256||
     files.length!==evidence.exportCount||vector.size!==files.length)throw Error('Mismatched input or incomplete export');
 const seen=new Set(), assets={files:0,largest:0};
@@ -32,7 +33,7 @@ for(const file of files){
     if(!file.isFile()||!/^real-[A-Za-z0-9_-]+\.glb$/.test(file.name)||seen.has(file.name))throw Error('Invalid staged vector file');
     const c=vector.get(file.name), path=resolve(from,'jongno-vector',file.name);
     const bytes=await readFile(path);
-    if(!c||c.url!=='/model/jongno-vector/'+file.name||bytes.length!==c.bytes||contentHash(bytes)!==c.sha256)
+    if(!c||c.url!==vectorAssetURL(c.id,c.sha256)||bytes.length!==c.bytes||contentHash(bytes)!==c.sha256)
         throw Error('Vector asset integrity mismatch: '+file.name);
     assets.largest=Math.max(assets.largest,bytes.length);seen.add(file.name);
 }

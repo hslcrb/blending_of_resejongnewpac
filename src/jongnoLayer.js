@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import {disposeModelResources} from './modelResources.js';
 import {bakeJongnoFacadeAsync} from './jongnoVectorFacade.js';
+import {vectorAssetURL} from './jongnoVectorAssetPath.js';
 
 const MANIFEST='/model/jongno-vworld/manifest.json';
 const VISIBLE_KINDS=new Set(['terrain','district_terrain','reference_surface','building','buildings','road','roads','water','building_textured','textured_building','covered_buildings_fallback','building_vector']);
@@ -15,8 +16,7 @@ export function validateJongnoManifest(value) {
     for(const chunk of value.chunks) {
         if(typeof chunk.id!=='string'||ids.has(chunk.id)||typeof chunk.url!=='string'||!['/model/jongno-vworld/','/model/jongno-real/','/model/jongno-vector/'].some(prefix=>chunk.url.startsWith(prefix))||chunk.url.includes('..'))
             throw new Error('Invalid Jongno chunk identity');
-        if(chunk.kind==='building_vector'&&
-            (!/^\/model\/jongno-vector\/real-[A-Za-z0-9_-]+\.glb$/.test(chunk.url)||!chunk.url.endsWith('/'+chunk.id+'.glb')))
+        if(chunk.kind==='building_vector'&&chunk.url!==vectorAssetURL(chunk.id,chunk.sha256))
             throw new Error('Invalid Jongno vector tile path');
         ids.add(chunk.id);
         if(!['min','max'].every(key=>Array.isArray(chunk.bounds?.[key])&&chunk.bounds[key].length===3&&chunk.bounds[key].every(Number.isFinite))||chunk.bounds.min.some((v,i)=>v>chunk.bounds.max[i]))
