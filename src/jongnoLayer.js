@@ -57,7 +57,7 @@ function boundaryMask(rings) {
 }
 
 function inspectVectorTile(root,chunk){
-    let faces=0;
+    let faces=0;const features=new Set();
     root.traverse(object=>{
         if(!object.isMesh)return;
         const g=object.geometry,p=g?.getAttribute('position'),colors=g?.getAttribute('color');
@@ -66,9 +66,14 @@ function inspectVectorTile(root,chunk){
         if(!p||!colors||colors.count!==p.count||g.getAttribute('uv')||!Number.isSafeInteger(count)||count<3||count%3||
             materials.some(m=>!m?.vertexColors||Object.values(m).some(value=>value?.isTexture)))
             throw Error('Invalid untextured vector GLB');
+        if(chunk.featureCount!==undefined){
+            const attr=g.getAttribute('_batchid');
+            if(!attr||attr.count!==p.count)throw Error('Missing portable vector feature IDs');
+            for(let i=0;i<count;i++)features.add(attr.getX(g.index?g.index.getX(i):i));
+        }
         faces+=count/3;
     });
-    if(!faces||chunk.vectorFaces!==undefined&&chunk.vectorFaces!==faces)throw Error('Incorrect vector triangle count');
+    if(!faces||chunk.vectorFaces!==undefined&&chunk.vectorFaces!==faces||chunk.featureCount!==undefined&&features.size!==chunk.featureCount)throw Error('Incorrect vector triangle count');
     return {sourceTriangles:chunk.sourceFaces??faces,outputTriangles:faces,displacedVertices:chunk.displacedVertices??0};
 }
 

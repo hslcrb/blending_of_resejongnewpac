@@ -34,9 +34,10 @@ export function readFacadeImage(texture) {
 
 function mapDescriptor(object,readMap,samplers) {
     const g=object.geometry,p=g.getAttribute('position'),uv=g.getAttribute('uv');
+    const batch=g.getAttribute('_batchid')??g.getAttribute('batchid')??g.getAttribute('_BATCHID');
     const count=g.index?.count??p?.count;
     if(!p||p.itemSize<3||!Number.isSafeInteger(count)||count<3||count%3||object.isSkinnedMesh||object.isInstancedMesh||
-        Object.keys(g.morphAttributes).length)throw Error('Unsupported Jongno facade geometry');
+        Object.keys(g.morphAttributes).length||batch&&(batch.itemSize!==1||batch.count!==p.count))throw Error('Unsupported Jongno facade geometry');
     const mats=Array.isArray(object.material)?object.material:[object.material];
     const binds=mats.map(material=>{
         const map=material?.map;
@@ -48,19 +49,19 @@ function mapDescriptor(object,readMap,samplers) {
         if(typeof sample!=='function')throw Error('Cannot sample facade photo');
         return {base,map,sample};
     });
-    return {object,g,p,uv,count,binds,
+    return {object,g,p,uv,batch,count,binds,
         geometryGroups:g.groups.length?g.groups:[{start:0,count,materialIndex:0}],
         normalMatrix:new THREE.Matrix3().getNormalMatrix(object.matrixWorld),
         linear:new THREE.Matrix3().setFromMatrix4(object.matrixWorld)};
 }
 
-function* writeDescriptor(d,budget,depth) {
-    const {p,uv,g,count,geometryGroups,binds,normalMatrix,linear}=d;
-    const faces=[],positions=[],colors=[],indices=[];
+function* describeFaces(d) {
+    const {p,uv,batch,g,count,geometryGroups,binds,normalMatrix,linear}=d;
+    const faces=[],featureIds=new Set();
     const vv=[new THREE.Vector3(),new THREE.Vector3(),new THREE.Vector3()];
     const ab=new THREE.Vector3(),ac=new THREE.Vector3(),normal=new THREE.Vector3(),world=new THREE.Vector3(),worldAC=new THREE.Vector3(),normalScale=new THREE.Vector3();
     const color=new THREE.Color();
-    let lastGroup=0,facadeTriangles=0,displacedVertices=0;
+    let lastGroup=0,mixedFeatureTriangles=0;
     for(let i=0;i<count;i+=3) {
         if(i%96===0)yield;
         while(lastGroup+1<geometryGroups.length&&i>=geometryGroups[lastGroup].start+geometryGroups[lastGroup].count)lastGroup++;
@@ -72,6 +73,11 @@ function* writeDescriptor(d,budget,depth) {
         const xyz=vv.map(v=>v.toArray());
         if(!xyz.every(a=>a.every(Number.isFinite)))throw Error('Non-finite facade vertex');
         const tex=uv?slots.map(j=>[uv.getX(j),uv.getY(j)]):null;
+        const features=batch?slots.map(j=>batch.getX(j)):null;
+        if(features?.some(x=>!Number.isInteger(x)||x<0||x>65535))throw Error('Invalid Jongno feature ID');
+        for(const id of features??[])featureIds.add(id);
+        const mixed=Boolean(features&&features.some(x=>x!==features[0]));
+        if(mixed)mixedFeatureTriangles++;
         if(tex&&!tex.every(a=>a.every(Number.isFinite)))throw Error('Non-finite facade UV');
         ab.subVectors(vv[1],vv[0]);ac.subVectors(vv[2],vv[0]);normal.crossVectors(ab,ac);
         // Dimension tests are in world metres, even on a scaled GLTF node.
@@ -79,40 +85,87 @@ function* writeDescriptor(d,budget,depth) {
         normal.normalize();
         const worldNormal=world.copy(normal).applyMatrix3(normalMatrix).normalize();
         const normScale=normalScale.copy(normal).applyMatrix3(linear).length();
-        const relief=Boolean(binding.sample&&area>.15&&Math.abs(worldNormal.y)<.38&&normScale>1e-8);
-        faces.push({xyz,tex,binding,area,relief,normal:normal.toArray(),normScale,index:i});
+        const relief=Boolean(!mixed&&binding.sample&&area>.15&&Math.abs(worldNormal.y)<.38&&normScale>1e-8);
+        faces.push({xyz,tex,features,binding,area,relief,normal:normal.toArray(),normScale,index:i});
     }
 
-    // Allocate geometry to large vertical surfaces first, never to roofs.
-    // The unsupported/low contrast areas still use the real source mesh and
-    // vertex colours; the output has no UV, images, or material texture slots.
-    const chosen=new Map();let candidatesSeen=0;
-    for(const face of faces.filter(f=>f.relief).sort((a,b)=>b.area-a.area||a.index-b.index)) {
-        if(candidatesSeen++%12===0)yield;
-        const steps=face.area>=16?7:face.area>=4?6:5;
-        const cost=steps**2-1;
-        if(cost>budget.left)continue;
-        const grid=[],values=[];
-        for(let i=0;i<=steps;i++)for(let j=0;j<=steps-i;j++){
-            const tex=interpolate(...face.tex,i/steps,j/steps);
-            const rgb=sampleColor(face.binding,tex);
-            const light=luminance(rgb);
-            grid.push({i,j,rgb,light});values.push(light);
-        }
-        if(Math.max(...values)-Math.min(...values)<.14)continue;
-        const mean=values.reduce((a,b)=>a+b,0)/values.length;
-        let changed=0;
-        for(const point of grid){
-            const margin=Math.min(point.i,point.j,steps-point.i-point.j);
-            point.delta=margin?-(depth/face.normScale)*clamp((mean-point.light-.075)/.32)*Math.min(1,margin/2):0;
-            if(Math.abs(point.delta)>1e-8)changed++;
-        }
-        if(!changed)continue;
-        budget.left-=cost;chosen.set(face.index,{steps,grid});facadeTriangles++;displacedVertices+=changed;
+    return {...d,faces,featureIds,mixedFeatureTriangles};
+}
+
+function makeRelief(face,steps,depth){
+    const grid=[],values=[];
+    for(let i=0;i<=steps;i++)for(let j=0;j<=steps-i;j++){
+        const tex=interpolate(...face.tex,i/steps,j/steps);
+        const rgb=sampleColor(face.binding,tex),light=luminance(rgb);
+        grid.push({i,j,rgb,light});values.push(light);
     }
-    function point(xyz,rgb,binding){
+    if(Math.max(...values)-Math.min(...values)<.14)return null;
+    const mean=values.reduce((a,b)=>a+b,0)/values.length;
+    let changed=0;
+    for(const point of grid){
+        const margin=Math.min(point.i,point.j,steps-point.i-point.j);
+        point.delta=margin?-(depth/face.normScale)*clamp((mean-point.light-.075)/.32)*Math.min(1,margin/2):0;
+        if(Math.abs(point.delta)>1e-8)changed++;
+    }
+    return changed?{steps,grid,changed}:null;
+}
+
+function* allocateTile(descriptions,budget,depth){
+    const candidates=[], groups=new Map(), chosen=new Map(), reliefIds=new Set();
+    let used=0,displacedVertices=0;
+    for(let i=0;i<descriptions.length;i++){
+        const {faces}=descriptions[i];
+        for(let j=0;j<faces.length;j++){
+            if(j%128===0)yield;
+            const face=faces[j];
+            if(!face.relief)continue;
+            candidates.push(face);
+            // Missing source IDs are grouped by original primitive, but never
+            // invented or substituted for a known VWorld feature.
+            const key=face.features?.[0]??-(i+1);
+            if(!groups.has(key))groups.set(key,[]);
+            groups.get(key).push(face);
+        }
+    }
+    const largest=(a,b)=>b.area-a.area||a.xyz[0][0]-b.xyz[0][0]||a.xyz[0][1]-b.xyz[0][1]||
+        a.xyz[0][2]-b.xyz[0][2]||a.index-b.index;
+    function use(face,steps){
+        const cost=steps**2-1;
+        if(chosen.has(face)||used+cost>budget)return false;
+        const detail=makeRelief(face,steps,depth);
+        if(!detail)return false;
+        chosen.set(face,detail);used+=cost;displacedVertices+=detail.changed;
+        if(face.features)reliefIds.add(face.features[0]);
+        return true;
+    }
+    // First give each eligible feature a chance at one low-cost wall, across
+    // all primitives. Use the remainder on larger surfaces across the tile.
+    let sampled=0;
+    for(const key of [...groups.keys()].sort((a,b)=>a-b)){
+        if(used+24>budget)break;
+        for(const face of groups.get(key).sort(largest)){
+            if(sampled++%12===0)yield;
+            if(use(face,5))break;
+        }
+    }
+    if(used+24<=budget){
+        for(const face of candidates.sort(largest)){
+            if(sampled++%12===0)yield;
+            const steps=face.area>=16?7:face.area>=4?6:5;
+            if(used+24>budget)break;
+            use(face,used+steps**2-1<=budget?steps:5);
+        }
+    }
+    return {chosen,facadeTriangles:chosen.size,displacedVertices,reliefFeatureCount:reliefIds.size};
+}
+
+function* writeDescriptor({faces,batch},chosen){
+    const positions=[],colors=[],indices=[],featureValues=[];
+    const color=new THREE.Color();
+    function point(xyz,rgb,binding,feature){
         const index=positions.length/3;
         positions.push(...xyz);
+        if(batch)featureValues.push(feature);
         if(binding.sample){
             color.setRGB(...rgb,binding.map?.colorSpace===THREE.LinearSRGBColorSpace?THREE.LinearSRGBColorSpace:THREE.SRGBColorSpace).multiply(binding.base);
             colors.push(clamp(color.r),clamp(color.g),clamp(color.b));
@@ -121,15 +174,15 @@ function* writeDescriptor(d,budget,depth) {
     }
     for(const face of faces){
         if(face.index%96===0)yield;
-        const detail=chosen.get(face.index);
+        const detail=chosen.get(face);
         if(!detail){
-            const ids=face.xyz.map((xyz,j)=>point(xyz,face.binding.sample?sampleColor(face.binding,face.tex[j]):null,face.binding));
+            const ids=face.xyz.map((xyz,j)=>point(xyz,face.binding.sample?sampleColor(face.binding,face.tex[j]):null,face.binding,face.features?.[j]));
             indices.push(...ids);continue;
         }
         const ids=Array.from({length:detail.steps+1},()=>[]);
         for(const q of detail.grid){
             const xyz=interpolate(...face.xyz,q.i/detail.steps,q.j/detail.steps);
-            ids[q.i][q.j]=point(xyz.map((v,k)=>v+q.delta*face.normal[k]),q.rgb,face.binding);
+            ids[q.i][q.j]=point(xyz.map((v,k)=>v+q.delta*face.normal[k]),q.rgb,face.binding,face.features?.[0]);
         }
         for(let i=0;i<detail.steps;i++)for(let j=0;j<detail.steps-i;j++){
             indices.push(ids[i][j],ids[i+1][j],ids[i][j+1]);
@@ -140,8 +193,10 @@ function* writeDescriptor(d,budget,depth) {
     const geometry=new THREE.BufferGeometry();
     geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
     geometry.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
+    // GLTFExporter prefixes the custom "batchid" name, serializing _BATCHID.
+    if(batch)geometry.setAttribute('batchid',new THREE.Float32BufferAttribute(featureValues,1));
     geometry.setIndex(indices);geometry.computeVertexNormals();geometry.computeBoundingSphere();
-    return {geometry,facadeTriangles,displacedVertices,sourceTriangles:faces.length,outputTriangles:indices.length/3};
+    return {geometry,sourceTriangles:faces.length,outputTriangles:indices.length/3};
 }
 
 function sampleColor(binding,uv){
@@ -154,9 +209,9 @@ function* stageFacade(root,{readMap=readFacadeImage,maxExtraTriangles=MAX_EXTRA,
     if(!Number.isSafeInteger(maxExtraTriangles)||maxExtraTriangles<0||maxExtraTriangles>4096||!Number.isFinite(depth)||depth<=0||depth>MAX_DEPTH)
         throw Error('Unsafe facade limits');
     root.updateMatrixWorld(true);
-    const samplers=new Map(),staged=[],geometries=new Set(),materials=new Set(),textures=new Set(),images=new Set(),meshes=[];
-    const budget={left:maxExtraTriangles};
-    const summary={meshes:0,sourceTriangles:0,outputTriangles:0,facadeTriangles:0,displacedVertices:0,textureSlots:0};
+    const samplers=new Map(),staged=[],geometries=new Set(),materials=new Set(),textures=new Set(),images=new Set(),meshes=[],prepared=[];
+    const summary={meshes:0,sourceTriangles:0,outputTriangles:0,facadeTriangles:0,displacedVertices:0,mixedFeatureTriangles:0,featureCount:0,reliefFeatureCount:0,textureSlots:0};
+    const features=new Set();
     let committed=false;
     root.traverse(o=>{if(o.isMesh)meshes.push(o);});
     try{
@@ -164,10 +219,17 @@ function* stageFacade(root,{readMap=readFacadeImage,maxExtraTriangles=MAX_EXTRA,
         for(const object of meshes){
             yield;
             const descriptor=mapDescriptor(object,readMap,samplers);
-            const out=yield* writeDescriptor(descriptor,budget,depth);
+            prepared.push(yield* describeFaces(descriptor));
+        }
+        const {chosen,facadeTriangles,displacedVertices,reliefFeatureCount}=yield* allocateTile(prepared,maxExtraTriangles,depth);
+        Object.assign(summary,{facadeTriangles,displacedVertices,reliefFeatureCount});
+        for(const description of prepared){
+            const out=yield* writeDescriptor(description,chosen);
             const material=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.92,metalness:0});
-            staged.push({object,geometry:out.geometry,material});
-            for(const key of ['sourceTriangles','outputTriangles','facadeTriangles','displacedVertices'])summary[key]+=out[key];
+            staged.push({object:description.object,geometry:out.geometry,material});
+            for(const key of ['sourceTriangles','outputTriangles'])summary[key]+=out[key];
+            summary.mixedFeatureTriangles+=description.mixedFeatureTriangles;
+            for(const id of description.featureIds)features.add(id);
             summary.meshes++;
         }
         yield;
@@ -185,6 +247,7 @@ function* stageFacade(root,{readMap=readFacadeImage,maxExtraTriangles=MAX_EXTRA,
         for(const image of images)image.close();
         for(const m of materials)m.dispose();
         for(const g of geometries)g.dispose();
+        summary.featureCount=features.size;
         return summary;
     }finally{
         if(!committed)for(const x of staged){x.geometry.dispose();x.material.dispose();}

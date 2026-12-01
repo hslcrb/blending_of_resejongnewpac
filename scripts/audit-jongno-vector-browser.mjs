@@ -18,7 +18,9 @@ const sourceManifestSha256=createHash('sha256').update(sourceManifest).digest('h
 const manifest=JSON.parse(sourceManifest);
 const center=c=>Math.hypot(...[0,2].map(i=>(c.bounds.min[i]+c.bounds.max[i])/2));
 const all=manifest.chunks.filter(c=>['textured_building','building_textured'].includes(c.kind)).sort((a,b)=>center(a)-center(b)||a.id.localeCompare(b.id));
-const wanted=limit>0?all.slice(0,limit):all;
+const only=process.env.JONGNO_AUDIT_ONLY;
+const wanted=only?all.filter(row=>row.id===only):limit>0?all.slice(0,limit):all;
+if(!wanted.length)throw Error('No requested tiles');
 const paths=new Set(all.map(x=>x.url));
 const ids=new Map(wanted.map(x=>[x.id,x.sha256]));
 if([...ids.values()].some(sha=>!/^[a-f0-9]{64}$/.test(sha)))throw Error('Missing original tile hash');
@@ -44,11 +46,24 @@ const html=`<!doctype html><html lang="ko"><body style="margin:0;background:#0e2
   }
   return {sourceSha256,scene:(await loader.parseAsync(raw,new URL('.',new URL(url,location.href)).href)).scene,bytes:raw.byteLength};
  };
+ function idsOf(root){
+  const ids=new Set();
+  root.traverse(o=>{
+   if(!o.isMesh)return;
+   const g=o.geometry, attr=g.getAttribute('_batchid')??g.getAttribute('batchid');
+   if(!attr)throw Error('Feature IDs missing from a real tile primitive');
+   const n=g.index?.count??attr.count;
+   for(let i=0;i<n;i++)ids.add(attr.getX(g.index?g.index.getX(i):i));
+  });
+  return [...ids].sort((a,b)=>a-b).join(',');
+ }
  window.convert=async (row,budget,exportGlb)=>{
   let asset;
   try{
    asset=await getAsset(row.url,row.sha256);
+   const fromIds=idsOf(asset.scene);
    const t=performance.now(),stats=bakeJongnoFacade(asset.scene,{maxExtraTriangles:budget}),ms=performance.now()-t;
+   if(idsOf(asset.scene)!==fromIds)throw Error('Vector feature IDs changed');
    let textureSlots=0,uvMeshes=0;
    asset.scene.traverse(o=>{
     if(!o.isMesh)return;
@@ -59,6 +74,9 @@ const html=`<!doctype html><html lang="ko"><body style="margin:0;background:#0e2
    if(textureSlots||uvMeshes||stats.outputTriangles>stats.sourceTriangles+budget||asset.bytes!==row.bytes)throw Error("mesh audit invariant");
    if(exportGlb){
     const bytes=await new GLTFExporter().parseAsync(asset.scene,{binary:true});
+    const reopened=(await loader.parseAsync(bytes,location.origin+'/')).scene;
+    try{if(idsOf(reopened)!==fromIds)throw Error('Exported feature IDs changed');}
+    finally{disposeModelResources(reopened);}
     const save=await fetch('/baked/'+encodeURIComponent(row.id),{method:'POST',body:bytes,headers:{'content-type':'model/gltf-binary'}});
     if(!save.ok)throw Error('Export failed: '+await save.text());
    }
@@ -95,15 +113,26 @@ function verifyExport(bytes){
  if(n>bytes.length-20)throw Error('Truncated exported GLB');
  const document=JSON.parse(bytes.subarray(20,20+n).toString());
  if(document.images?.length||document.textures?.length||!document.meshes?.length)throw Error('Export is textured or empty');
- let faces=0;
+ let faces=0;const ids=new Set();
  for(const m of document.meshes)for(const p of m.primitives){
     if(p.attributes.TEXCOORD_0!==undefined||p.attributes.COLOR_0===undefined||p.attributes.POSITION===undefined)
         throw Error('Missing vertex colours or unexpected UV in export');
     const count=document.accessors[p.indices??p.attributes.POSITION]?.count;
     if(!Number.isInteger(count)||count<3||count%3)throw Error('Invalid exported triangle count');
+    const feature=document.accessors[p.attributes._BATCHID], position=document.accessors[p.attributes.POSITION];
+    if(!feature||feature.count!==position.count||feature.componentType!==5126||feature.type!=='SCALAR')
+        throw Error('Missing portable _BATCHID');
+    const view=document.bufferViews[feature.bufferView], stride=view.byteStride??4;
+    const start=28+n+(view.byteOffset??0)+(feature.byteOffset??0);
+    if(start<28+n||start+(feature.count-1)*stride+4>bytes.length)throw Error('Invalid feature accessor bounds');
+    for(let i=0;i<feature.count;i++){
+        const id=bytes.readFloatLE(start+i*stride);
+        if(!Number.isInteger(id)||id<0||id>65535)throw Error('Invalid source feature ID in baked mesh');
+        ids.add(id);
+    }
     faces+=count/3;
  }
- return faces;
+ return {faces,featureCount:ids.size};
 }
 const server=createServer(async (req,res)=>{
  const p=new URL(req.url,'http://127.0.0.1').pathname;
@@ -118,10 +147,10 @@ const server=createServer(async (req,res)=>{
     size+=chunk.length;if(size>16*1024*1024)throw Error('Tile exceeds export byte limit');
     chunks.push(chunk);
    }
-   const bytes=Buffer.concat(chunks), faces=verifyExport(bytes);
+   const bytes=Buffer.concat(chunks), proof=verifyExport(bytes);
    const file=id+'.glb',dir=resolve(output,'glb'),temp=resolve(dir,id+'.'+randomUUID()+'.part');
    await writeFile(temp,bytes,{flag:'wx'});await rename(temp,resolve(dir,file));
-   exported.set(id,{id,file,sourceSha256:ids.get(id),bytes:bytes.length,faces,sha256:createHash('sha256').update(bytes).digest('hex')});
+   exported.set(id,{id,file,sourceSha256:ids.get(id),bytes:bytes.length,...proof,sha256:createHash('sha256').update(bytes).digest('hex')});
    res.writeHead(201);return res.end();
   }catch(error){res.writeHead(422);return res.end(error.message);}
  }
@@ -161,13 +190,13 @@ try{
  const errors=results.filter(r=>r.error);
  if(bake){
   const baked=wanted.map(row=>exported.get(row.id)).filter(Boolean);
-  for(const row of results)if(!row.error&&exported.get(row.id)?.faces!==row.outputTriangles)
+  for(const row of results)if(!row.error&&(exported.get(row.id)?.faces!==row.outputTriangles||exported.get(row.id)?.featureCount!==row.featureCount))
     throw Error('Exported face count differs: '+row.id);
   await writeFile(resolve(output,'export-manifest.json'),JSON.stringify({version:1,coordinateSystem:'gltf-y-up',sourceCatalog:all.length,sourceManifestSha256,budget,files:baked},null,2)+'\n');
   console.log('verified baked exports:',baked.length,'bytes:',baked.reduce((n,r)=>n+r.bytes,0));
  }
  const stats={catalog:all.length,attempted:wanted.length,converted:results.length-errors.length,withRelief:results.filter(r=>r.displacedVertices>0).length};
- for(const key of ['sourceTriangles','outputTriangles','facadeTriangles','displacedVertices','textureSlots','uvMeshes'])stats[key]=results.reduce((a,r)=>a+(r[key]??0),0);
+ for(const key of ['sourceTriangles','outputTriangles','facadeTriangles','displacedVertices','featureCount','reliefFeatureCount','mixedFeatureTriangles','textureSlots','uvMeshes'])stats[key]=results.reduce((a,r)=>a+(r[key]??0),0);
  const times=results.filter(r=>!r.error).map(r=>r.ms).sort((a,b)=>a-b);
  stats.medianTileMs=times[Math.floor(times.length*.5)];stats.p95TileMs=times[Math.floor(times.length*.95)];
  await writeFile(resolve(output,'results.json'),JSON.stringify({sourceManifestSha256,stats,errors,tiles:results},null,2)+'\n');

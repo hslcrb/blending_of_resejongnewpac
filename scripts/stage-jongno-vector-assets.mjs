@@ -26,7 +26,7 @@ await mkdir(vectorDir,{recursive:true});
 let bytes=0,priorBytes=0;
 for(const photo of photos){
  const x=index.get(photo.id), s=stats.get(photo.id);
- if(!x||!s||s.error||s.textureSlots||s.uvMeshes||x.faces!==s.outputTriangles||
+ if(!x||!s||s.error||s.textureSlots||s.uvMeshes||x.faces!==s.outputTriangles||x.featureCount!==s.featureCount||
     !/^real-[A-Za-z0-9_-]+$/.test(x.id)||x.file!==photo.id+'.glb'||!/^([a-f0-9]{64})$/.test(x.sha256))throw Error('Invalid export '+photo.id);
  const input=resolve(from,'glb',x.file), stat=await lstat(input);
  if(!stat.isFile()||stat.size!==x.bytes)throw Error('Missing local vector GLB '+x.id);
@@ -37,7 +37,7 @@ for(const photo of photos){
 }
 const next={...manifest,vectorEvidence:{sourceManifestSha256,exportCount:photos.length,bytes,priorBytes},
  chunks:manifest.chunks.map(c=>{if(!isPhoto(c))return c;const x=index.get(c.id),s=stats.get(c.id);return {...c,kind:'building_vector',
-    url:'/model/jongno-vector/'+x.file,bytes:x.bytes,sha256:x.sha256,vectorFaces:x.faces,sourceFaces:s.sourceTriangles,displacedVertices:s.displacedVertices};})};
+    url:'/model/jongno-vector/'+x.file,bytes:x.bytes,sha256:x.sha256,vectorFaces:x.faces,sourceFaces:s.sourceTriangles,featureCount:s.featureCount,reliefFeatureCount:s.reliefFeatureCount,displacedVertices:s.displacedVertices};})};
 const manifestDir=resolve(out,'model/jongno-vworld');
 await mkdir(manifestDir,{recursive:true});
 await writeFile(resolve(manifestDir,'manifest.json'),JSON.stringify(next,null,2)+'\n',{flag:'wx'});

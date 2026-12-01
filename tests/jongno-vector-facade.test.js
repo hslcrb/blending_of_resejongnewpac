@@ -79,3 +79,38 @@ test('cooperative and synchronous baking produce the same edit',async()=>{
     assert.deepEqual(two,one);
     assert.deepEqual(b.mesh.geometry.getAttribute('position').array,a.mesh.geometry.getAttribute('position').array);
 });
+
+test('reconstructed wall vertices preserve the VWorld feature ID for individual selection',()=>{
+    const w=fixture([0,0,0, 3,0,0, 0,3,0]);
+    w.geo.setAttribute('_batchid',new THREE.Uint16BufferAttribute([27,27,27],1));
+    const result=bakeJongnoFacade(w.root,{readMap:w.readMap});
+    const ids=w.mesh.geometry.getAttribute('batchid');
+    assert.equal(result.featureCount,1);
+    assert.ok(result.outputTriangles>1);
+    assert.equal(ids.count,w.mesh.geometry.getAttribute('position').count);
+    assert.deepEqual([...new Set(ids.array)],[27]);
+});
+test('a source face with mixed feature IDs keeps its original vertices and IDs',()=>{
+    const w=fixture([0,0,0, 3,0,0, 0,3,0]);
+    w.geo.setAttribute('_batchid',new THREE.Uint16BufferAttribute([2,3,2],1));
+    const result=bakeJongnoFacade(w.root,{readMap:w.readMap});
+    assert.equal(result.outputTriangles,1);
+    assert.equal(result.mixedFeatureTriangles,1);
+    assert.deepEqual([...w.mesh.geometry.getAttribute('batchid').array],[2,3,2]);
+});
+
+test('different feature IDs receive detail before any one source primitive exhausts the budget',()=>{
+ const input=[0,0,0, 3,0,0, 0,3,0];
+ for(const reversed of [false,true]){
+  const a=fixture(input), b=fixture(input);
+  a.geo.setAttribute('_batchid',new THREE.Uint16BufferAttribute([11,11,11],1));
+  b.geo.setAttribute('_batchid',new THREE.Uint16BufferAttribute([24,24,24],1));
+  const root=new THREE.Group();
+  root.add(...(reversed?[b.mesh,a.mesh]:[a.mesh,b.mesh]));
+  const stats=bakeJongnoFacade(root,{readMap:a.readMap,maxExtraTriangles:48});
+  assert.equal(a.mesh.geometry.index.count/3,25);
+  assert.equal(b.mesh.geometry.index.count/3,25);
+  assert.equal(stats.reliefFeatureCount,2);
+  assert.ok(stats.outputTriangles<=stats.sourceTriangles+48);
+ }
+});
