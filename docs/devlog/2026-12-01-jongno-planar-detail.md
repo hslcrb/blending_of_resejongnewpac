@@ -33,3 +33,15 @@ CHROMIUM_PATH=/path/to/chromium JONGNO_AUDIT_IDS_FILE=ids.txt JONGNO_EXPORT_GLB=
 - 원본의 2,589,128개 면이 출력 9,890,423개 면으로 변환되었다. 정상적으로 검증한 변위 정점은 857,673개, 혼합 ID 면·사진 슬롯·UV가 0개다. 일부 중복 보강과 교환했기 때문에 V2보다 총 면 개수는 적지만 서로 다른 피처의 범위는 늘었다.
 - V3 GLB 합계 584,610,200 B. 운영 배포는 이 검증과 별개다.
 - Node 전체 210개 회귀 통과. 전체 Node 감사 항목까지 한 브랜치에서 재검증하려면 연결된 피처 감사 PR의 테스트도 실행하면 된다.
+
+## 공개 배포와 로컬 패키지의 검증 분리
+로컬 Next 생산 모드에서 `/`, `/explore/`, `/map/` 모두 HTTP 200. 데스크톱 1366px 및 모바일 390px에서 보행 진입, 이동 및 자유 시점 복귀를 확인했다. 두 화면의 벡터 요청은 각각 81건·46건, 원본 사진 GLB 요청과 페이지 오류는 0건이었다. 소프트웨어 렌더러의 초기 긴 작업도 관측되어 이 수치로 실제 기기의 FPS를 보장하지 않는다.
+
+공개 주소의 일반 경로에서 manifest SHA를 재면 배포 기대 해시와 다를 경우 즉시 실패한다. 캐시 회피용 쿼리나 리다이렉트로 실패를 숨기지 않는다. 주소가 동일한 이전 파일·404 HTML 대체·같은 크기의 손상 파일을 잘못 합격시키지 않도록 표본 GLB 본문을 SHA 및 GLB 2 헤더와 비교한다.
+
+```sh
+node scripts/verify-jongno-live-vector-release.mjs https://live.renewsejongpac.rhee.life \
+  STAGED_DIR/model/jongno-vworld/manifest.json real-B_4_139_260_d749b5d5c4
+```
+
+이 명령은 읽기 전용이다. 로컬 HTTP에서 실제 4,609개 manifest와 위치가 다른 세 파일을 확인했고 공개 주소는 아직 이전 manifest SHA `b9ed879a…`를 반환해 올바르게 불합격했다. 공개 확인이 합격한 뒤에도 브라우저 네트워크 및 보행 확인은 별도 단계다.
