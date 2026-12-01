@@ -50,7 +50,10 @@ export function createJongnoWalk(getGroup,getBoundaries=()=>null) {
     }
     function sample(kind,x,z){
         let h=null;
-        for(const p of active)if(p.kind===kind&&p.root.visible&&within(p.bounds,x,z)){
+        // Manifest bounds select nearby patches in update(). Their decoded
+        // vertices can extend a little farther, so let the existing XZ index
+        // and exact triangle test decide whether an active surface supports us.
+        for(const p of active)if(p.kind===kind&&p.root.visible){
             for(const t of p.index.near(x,z)){
                 const y=triangleHeight(t,x,z);
                 if(y!==null&&(h===null||y>h))h=y;

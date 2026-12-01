@@ -174,3 +174,32 @@ test('degenerate projected wall remains solid and is not filtered from collision
     const walk=createJongnoWalk(()=>group);walk.update(0,0,50,100);
     assert.equal(walk.step(.1,0,0),null);
 });
+
+test('decoded road and terrain can support a point just outside their published box',()=>{
+    const group=new Group();
+    const terrain=mesh(group,'district_terrain',square(0,0,4));
+    const road=mesh(group,'roads',square(.5,0,4));
+    terrain.userData.jongnoBounds=road.userData.jongnoBounds={min:[0,0,0],max:[3,1,3]};
+    const walk=createJongnoWalk(()=>group,()=>[[[-1,-1],[4,-1],[4,5],[-1,5]]]);
+    assert.equal(walk.update(3.5,2,100,100),true);
+    assert.equal(walk.height(3.5,2),.5,'a qualifying decoded road wins over terrain');
+    assert.equal(walk.height(3.5,4.5),null,'the spatial bin is not a phantom floor');
+    assert.equal(walk.height(4,2),null,'the district ring still wins over decoded geometry');
+    road.position.y=1;
+    road.visible=false;walk.update(3.5,2);
+    road.visible=true;walk.update(3.5,2);
+    assert.equal(walk.height(3.5,2),0,'the road/terrain height difference limit still applies');
+    walk.update(34,2);
+    assert.equal(walk.height(3.5,2),null,'far patches still leave the 30m active set');
+});
+
+test('decoded water outside its published box still prevents walking on the terrain beneath it',()=>{
+    const group=new Group();
+    mesh(group,'district_terrain',square(0));
+    const water=mesh(group,'water',square(.5,0,4));
+    water.userData.jongnoBounds={min:[0,.5,0],max:[3,.5,3]};
+    const walk=createJongnoWalk(()=>group);
+    walk.update(3.5,2);
+    assert.equal(walk.step(3.5,2,0),null,'decoded water surface rejects this position');
+    assert.equal(walk.step(4.5,2,0),0,'no water is inferred outside the decoded triangles');
+});
