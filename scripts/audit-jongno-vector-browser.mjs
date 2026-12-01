@@ -1,7 +1,8 @@
 // Local-only verifier. Uses the same Three loader and runtime conversion as the site.
 import {createServer} from 'node:http';
 import {createReadStream} from 'node:fs';
-import {readFile,mkdir,writeFile} from 'node:fs/promises';
+import {readFile,mkdir,rename,writeFile} from 'node:fs/promises';
+import {createHash,randomUUID} from 'node:crypto';
 import {resolve,dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {chromium} from 'playwright';
@@ -9,16 +10,22 @@ const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const output=process.env.JONGNO_AUDIT_OUT??'/tmp/jongno-vector-browser';
 const limit=Number(process.env.JONGNO_AUDIT_LIMIT??0);
 const engine=process.env.CHROMIUM_PATH;
+const bake=process.env.JONGNO_EXPORT_GLB==='1';
+const budget=Number(process.env.JONGNO_AUDIT_BUDGET??1800);
+if(!Number.isInteger(budget)||budget<0||budget>4096)throw Error('Invalid JONGNO_AUDIT_BUDGET');
 const manifest=JSON.parse(await readFile(resolve(root,'public/model/jongno-vworld/manifest.json'),'utf8'));
 const center=c=>Math.hypot(...[0,2].map(i=>(c.bounds.min[i]+c.bounds.max[i])/2));
 const all=manifest.chunks.filter(c=>['textured_building','building_textured'].includes(c.kind)).sort((a,b)=>center(a)-center(b)||a.id.localeCompare(b.id));
 const wanted=limit>0?all.slice(0,limit):all;
 const paths=new Set(all.map(x=>x.url));
+const ids=new Set(wanted.map(x=>x.id));
+const exported=new Map();
 const html=`<!doctype html><html lang="ko"><body style="margin:0;background:#0e2031;color:#eef4fa;font:15px system-ui">
 <script type="importmap">{"imports":{"three":"/three/build/three.module.js"}}</script>
 <script type="module">
  import * as THREE from 'three';
  import {GLTFLoader} from '/three/examples/jsm/loaders/GLTFLoader.js';
+ import {GLTFExporter} from '/three/examples/jsm/exporters/GLTFExporter.js';
  import {bakeJongnoFacade} from '/facade.js';
  import {disposeModelResources} from '/resources.js';
  const loader=new GLTFLoader();
@@ -28,7 +35,7 @@ const html=`<!doctype html><html lang="ko"><body style="margin:0;background:#0e2
   const raw=await response.arrayBuffer();
   return {scene:(await loader.parseAsync(raw,new URL('.',new URL(url,location.href)).href)).scene,bytes:raw.byteLength};
  };
- window.convert=async (row,budget)=>{
+ window.convert=async (row,budget,exportGlb)=>{
   let asset;
   try{
    asset=await getAsset(row.url);
@@ -41,6 +48,11 @@ const html=`<!doctype html><html lang="ko"><body style="margin:0;background:#0e2
     if(o.geometry.getAttribute('uv'))uvMeshes++;
    });
    if(textureSlots||uvMeshes||stats.outputTriangles>stats.sourceTriangles+budget||asset.bytes!==row.bytes)throw Error("mesh audit invariant");
+   if(exportGlb){
+    const bytes=await new GLTFExporter().parseAsync(asset.scene,{binary:true});
+    const save=await fetch('/baked/'+encodeURIComponent(row.id),{method:'POST',body:bytes,headers:{'content-type':'model/gltf-binary'}});
+    if(!save.ok)throw Error('Export failed: '+await save.text());
+   }
    return {id:row.id,...stats,textureSlots,uvMeshes,ms};
   }catch(error){return {id:row.id,error:error.message}}
   finally{if(asset)disposeModelResources(asset.scene)}
@@ -67,8 +79,44 @@ const html=`<!doctype html><html lang="ko"><body style="margin:0;background:#0e2
   r.render(stage,camera);return totals;
  };
 </script></body></html>`;
-const server=createServer((req,res)=>{
+function verifyExport(bytes){
+ if(bytes.length<28||bytes.readUInt32LE(0)!==0x46546c67||bytes.readUInt32LE(4)!==2||bytes.readUInt32LE(8)!==bytes.length||
+    bytes.readUInt32LE(16)!==0x4e4f534a)throw Error('Invalid exported GLB header');
+ const n=bytes.readUInt32LE(12);
+ if(n>bytes.length-20)throw Error('Truncated exported GLB');
+ const document=JSON.parse(bytes.subarray(20,20+n).toString());
+ if(document.images?.length||document.textures?.length||!document.meshes?.length)throw Error('Export is textured or empty');
+ let faces=0;
+ for(const m of document.meshes)for(const p of m.primitives){
+    if(p.attributes.TEXCOORD_0!==undefined||p.attributes.COLOR_0===undefined||p.attributes.POSITION===undefined)
+        throw Error('Missing vertex colours or unexpected UV in export');
+    const count=document.accessors[p.indices??p.attributes.POSITION]?.count;
+    if(!Number.isInteger(count)||count<3||count%3)throw Error('Invalid exported triangle count');
+    faces+=count/3;
+ }
+ return faces;
+}
+const server=createServer(async (req,res)=>{
  const p=new URL(req.url,'http://127.0.0.1').pathname;
+ if(req.method==='POST'&&bake&&p.startsWith('/baked/')){
+  const id=p.slice(7);
+  if(!ids.has(id)||!/^real-[A-Za-z0-9_-]{1,90}$/.test(id)||exported.has(id)){
+    res.writeHead(400);return res.end('Unknown or repeated tile');
+  }
+  try{
+   let size=0;const chunks=[];
+   for await(const chunk of req){
+    size+=chunk.length;if(size>16*1024*1024)throw Error('Tile exceeds export byte limit');
+    chunks.push(chunk);
+   }
+   const bytes=Buffer.concat(chunks), faces=verifyExport(bytes);
+   const file=id+'.glb',dir=resolve(output,'glb'),temp=resolve(dir,id+'.'+randomUUID()+'.part');
+   await writeFile(temp,bytes,{flag:'wx'});await rename(temp,resolve(dir,file));
+   exported.set(id,{id,file,bytes:bytes.length,faces,sha256:createHash('sha256').update(bytes).digest('hex')});
+   res.writeHead(201);return res.end();
+  }catch(error){res.writeHead(422);return res.end(error.message);}
+ }
+ if(req.method!=='GET'){res.writeHead(405);return res.end();}
  if(p==='/'){res.writeHead(200,{'content-type':'text/html; charset=utf-8'});return res.end(html);}
  let file,kind='text/javascript';
  if(p==='/facade.js')file=resolve(root,'src/jongnoVectorFacade.js');
@@ -81,6 +129,7 @@ const server=createServer((req,res)=>{
  stream.on('error',()=>{if(!res.headersSent)res.writeHead(404);res.end()});
 });
 await mkdir(output,{recursive:true});
+if(bake)await mkdir(resolve(output,'glb'),{recursive:true});
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 let browser;
 try{
@@ -94,13 +143,20 @@ try{
   while(at<wanted.length){
    const offset=at;at+=8;
    const batch=wanted.slice(offset,offset+8);
-   const values=await p.evaluate(async batch=>{const x=[];for(const row of batch)x.push(await window.convert(row,1800));return x},batch);
+   const values=await p.evaluate(async ({batch,budget,bake})=>{const x=[];for(const row of batch)x.push(await window.convert(row,budget,bake));return x},{batch,budget,bake});
    values.forEach((v,j)=>{results[offset+j]=v});
    if(offset%160===0)console.log('processed group starting',offset,'of',wanted.length);
   }
   await p.close();
  }));
  const errors=results.filter(r=>r.error);
+ if(bake){
+  const baked=wanted.map(row=>exported.get(row.id)).filter(Boolean);
+  for(const row of results)if(!row.error&&exported.get(row.id)?.faces!==row.outputTriangles)
+    throw Error('Exported face count differs: '+row.id);
+  await writeFile(resolve(output,'export-manifest.json'),JSON.stringify({version:1,coordinateSystem:'gltf-y-up',sourceCatalog:all.length,budget,files:baked},null,2)+'\n');
+  console.log('verified baked exports:',baked.length,'bytes:',baked.reduce((n,r)=>n+r.bytes,0));
+ }
  const stats={catalog:all.length,attempted:wanted.length,converted:results.length-errors.length,withRelief:results.filter(r=>r.displacedVertices>0).length};
  for(const key of ['sourceTriangles','outputTriangles','facadeTriangles','displacedVertices','textureSlots','uvMeshes'])stats[key]=results.reduce((a,r)=>a+(r[key]??0),0);
  const times=results.filter(r=>!r.error).map(r=>r.ms).sort((a,b)=>a-b);
