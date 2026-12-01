@@ -1,4 +1,4 @@
-import {Vector3} from 'three';
+import {Box3,Vector3} from 'three';
 import {WalkTriangles,hasProjectedWalkHeight,triangleHeight,triangleBlocks,reachableHeight} from './jongnoWalkGeometry.js';
 
 const groups={
@@ -8,10 +8,29 @@ const groups={
 };
 const within=(bounds,x,z,r=0)=>!bounds||(x>=bounds.min[0]-r&&x<=bounds.max[0]+r&&z>=bounds.min[2]-r&&z<=bounds.max[2]+r);
 
-function* worldTriangles(root) {
+function visibleMeshes(root) {
     root.updateWorldMatrix(true,true);
     const meshes=[];
     root.traverseVisible(o=>{if(o.isMesh&&o.geometry?.attributes?.position)meshes.push(o);});
+    return meshes;
+}
+
+function decodedBounds(meshes) {
+    const bounds=new Box3(),world=new Box3();
+    for(const mesh of meshes){
+        // GLTFLoader provides a cached box from the position accessor. Don't
+        // scan a large vertex buffer synchronously for meshes without one.
+        const local=mesh.geometry.boundingBox;
+        if(!local)return null;
+        world.copy(local).applyMatrix4(mesh.matrixWorld);
+        if(![world.min.x,world.min.z,world.max.x,world.max.z].every(Number.isFinite))return null;
+        bounds.union(world);
+    }
+    return {min:bounds.min.toArray(),max:bounds.max.toArray()};
+}
+
+function* worldTriangles(root,meshes) {
+    meshes??=visibleMeshes(root);
     const point=new Vector3();
     for(const mesh of meshes){
         const position=mesh.geometry.attributes.position,index=mesh.geometry.index;
@@ -31,7 +50,11 @@ export function createJongnoWalk(getGroup,getBoundaries=()=>null) {
         for(const root of roots){
             const kind=groups[root.userData.jongnoKind],bounds=root.userData.jongnoBounds;
             if(!kind||!root.visible||!within(bounds,x,z,30))continue;
-            if(!patches.has(root))patches.set(root,{kind,bounds,index:new WalkTriangles(),task:worldTriangles(root),root});
+            if(!patches.has(root)){
+                const meshes=kind==='solid'||kind==='water'?visibleMeshes(root):null;
+                const collisionBounds=meshes?decodedBounds(meshes):null;
+                patches.set(root,{kind,index:new WalkTriangles(),task:worldTriangles(root,meshes),root,collisionBounds});
+            }
             active.push(patches.get(root));
         }
         // Keep progress bounded per animation frame, nearest geometry first.
@@ -70,8 +93,11 @@ export function createJongnoWalk(getGroup,getBoundaries=()=>null) {
         return ground;
     }
     function blocked(x,z,h,spawn=false){
-        for(const p of active)if((p.kind==='solid'||p.kind==='water')&&p.root.visible&&within(p.bounds,x,z,.4)&&p.task)return true;
-        for(const p of active)if(p.kind==='solid'&&p.root.visible&&within(p.bounds,x,z,.4)){
+        // Manifest boxes only select active patches. A loaded wall may protrude
+        // outside that box. Unknown decoded bounds keep pending patches closed;
+        // once indexed, only the actual solid triangles can block movement.
+        for(const p of active)if((p.kind==='solid'||p.kind==='water')&&p.root.visible&&within(p.collisionBounds,x,z,.4)&&p.task)return true;
+        for(const p of active)if(p.kind==='solid'&&p.root.visible&&within(p.collisionBounds,x,z,.4)){
             for(const t of p.index.near(x,z,.34)){
                 if(triangleBlocks(t,x,z,h))return true;
                 const roof=spawn?triangleHeight(t,x,z):null;

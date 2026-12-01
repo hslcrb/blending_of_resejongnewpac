@@ -203,3 +203,52 @@ test('decoded water outside its published box still prevents walking on the terr
     assert.equal(walk.step(3.5,2,0),null,'decoded water surface rejects this position');
     assert.equal(walk.step(4.5,2,0),0,'no water is inferred outside the decoded triangles');
 });
+
+test('a decoded wall beyond stale manifest bounds still blocks walking and releases on unload',()=>{
+    const group=new Group();
+    mesh(group,'terrain',square(0));
+    const building=mesh(group,'building_vector',wall);
+    building.position.set(4,0,0);
+    building.children[0].geometry.computeBoundingBox();
+    building.userData.jongnoBounds={min:[0,-1,-5],max:[3,3,5]};
+    const walk=createJongnoWalk(()=>group);
+
+    assert.equal(walk.update(4,0,2,100),false,'only terrain triangles have been indexed');
+    assert.equal(walk.step(3.9,0,0),null,'close to pending decoded wall, despite stale box');
+    assert.equal(walk.step(5,0,0),0,'pending geometry does not stop walking outside its decoded extent');
+    assert.equal(walk.update(4,0,200,100),true);
+    assert.equal(walk.step(4.15,0,0),null);
+    assert.equal(walk.step(4.5,0,0),0);
+
+    building.removeFromParent();
+    walk.update(4,0);
+    assert.equal(walk.step(4.15,0,0),0);
+});
+
+test('a decoded roof beyond stale manifest bounds cannot contain a pedestrian spawn',()=>{
+    const group=new Group();
+    mesh(group,'terrain',square(0));
+    const building=mesh(group,'building_vector',square(2,4,7));
+    building.userData.jongnoBounds={min:[1,2,1],max:[3,2,3]};
+    const walk=createJongnoWalk(()=>group);
+    walk.update(5,5,200,100);
+
+    const spawn=walk.spawn(5,5);
+    assert.ok(spawn);
+    assert.ok(spawn.x<4||spawn.x>7||spawn.z<4||spawn.z>7);
+});
+
+test('pending decoded water fails closed until the support at that point is known',()=>{
+    const group=new Group();
+    mesh(group,'terrain',square(0));
+    const water=mesh(group,'water',square(.5,4,7));
+    water.children[0].geometry.computeBoundingBox();
+    water.userData.jongnoBounds={min:[1,.5,1],max:[3,.5,3]};
+    const walk=createJongnoWalk(()=>group);
+
+    assert.equal(walk.update(5,5,2,100),false);
+    assert.equal(walk.step(5,5,0),null);
+    assert.equal(walk.step(3,5,0),0);
+    assert.equal(walk.update(5,5,200,100),true);
+    assert.equal(walk.step(5,5,0),null);
+});
