@@ -104,3 +104,38 @@ test('collision-index readiness remains false while a visible building is only p
     assert.equal(walk.update(0,0,1,10),false);
     assert.equal(walk.update(0,0,200,100),true);
 });
+
+const legacyDistance=(a,b,x,z)=>{
+    const dx=b[0]-a[0],dz=b[2]-a[2];
+    const t=Math.max(0,Math.min(1,((x-a[0])*dx+(z-a[2])*dz)/(dx*dx+dz*dz||1)));
+    return (a[0]+t*dx-x)**2+(a[2]+t*dz-z)**2;
+};
+function legacyBlocks(t,x,z,ground,radius=.34){
+    for(const y of [ground+.32,ground+.85,ground+1.4,ground+1.67]){
+        const cut=[];
+        for(let i=0;i<3;i++){
+            const a=t[i],b=t[(i+1)%3];
+            if((a[1]<y)===(b[1]<y))continue;
+            const k=(y-a[1])/(b[1]-a[1]);
+            cut.push([a[0]+k*(b[0]-a[0]),y,a[2]+k*(b[2]-a[2])]);
+        }
+        if(cut.length===2&&legacyDistance(cut[0],cut[1],x,z)<radius*radius)return true;
+    }
+    const h=triangleHeight(t,x,z);
+    return h!==null&&h>ground+.32&&h<ground+1.75;
+}
+
+test('body broad-phase preserves mirrored walls, corner equality and deterministic triangle slices',()=>{
+    let state=0x20c098;
+    const random=()=>((state=Math.imul(1664525,state)+1013904223>>>0)/2**32)*6-3;
+    for(const t of [wall.slice(0,3),wall.slice(0,3).reverse(),[[0,.32,0],[1,.32,0],[0,-2,1]],[[0,1,0],[0,1,0],[0,1,0]]]){
+        for(const x of [-.34001,-.34,-.33999,0,.33999,.34,.34001])for(const z of [-2,0,2,5]){
+            assert.equal(triangleBlocks(t,x,z,0),legacyBlocks(t,x,z,0));
+        }
+    }
+    for(let i=0;i<12000;i++){
+        const t=Array.from({length:3},()=>[random(),random(),random()]);
+        const x=random(),z=random(),y=random(),r=.05+Math.abs(random())/6;
+        assert.equal(triangleBlocks(t,x,z,y,r),legacyBlocks(t,x,z,y,r));
+    }
+});
