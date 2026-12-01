@@ -52,7 +52,7 @@ function boundaryMask(rings) {
     return {texture,bounds:new THREE.Vector4(minX,minZ,maxX-minX,maxZ-minZ)};
 }
 
-export function createJongnoLayer({scene,camera,loadGltf,onReady=()=>{},loadDistance=900,unloadDistance=1200,unloadDelay=15000,
+export function createJongnoLayer({scene,camera,loadGltf,onReady=()=>{},onProgress=()=>{},loadDistance=900,unloadDistance=1200,unloadDelay=15000,
     maxActualTiles=typeof navigator!=='undefined'&&navigator.deviceMemory<=4?48:typeof window!=='undefined'&&window.innerWidth<768?60:150}) {
     const group=new THREE.Group();group.name='Jongno · VWorld and measured terrain';scene.add(group);
     const controller=new AbortController(),loaded=new Map(),pending=new Map(),inflight=new Map(),failed=new Set(),vectorFailed=new Set();
@@ -120,6 +120,7 @@ export function createJongnoLayer({scene,camera,loadGltf,onReady=()=>{},loadDist
         group.userData.vectorDisplacedVertices=vector.reduce((n,row)=>n+row.displacedVertices,0);
         group.userData.vectorFailedTiles=vectorFailed.size;
         group.userData.expectedChunks=desired.size;
+        onProgress(group.userData);
         const coarseReady=baseIds.size>0&&[...baseIds].every(id=>loaded.get(id)?.signature===signature(catalog.get(id)));
         if(coarseReady){
             for(const [id,item]of loaded)if(!catalog.has(id)&&!isActual(item.chunk))remove(id);
