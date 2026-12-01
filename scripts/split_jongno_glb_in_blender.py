@@ -35,14 +35,23 @@ def split_tile(infile, output):
         data.calc_loop_triangles()
         original += len(data.loop_triangles)
         matrix = obj.matrix_world.copy()
+        linear = matrix.to_3x3()
+        if abs(linear.determinant()) < 1e-12:
+            raise ValueError(f'{obj.name}: singular transform')
+        normal_matrix = linear.inverted().transposed()
+        mirrored = linear.determinant() < 0
 
         for face in data.polygons:
-            ids = [transform_id(batch.data[i].value) for i in face.vertices]
+            loops = list(face.loop_indices)
+            if mirrored:
+                loops.reverse()
+            vertices = [data.loops[index].vertex_index for index in loops]
+            ids = [transform_id(batch.data[i].value) for i in vertices]
             key = classify_feature(ids)
             group = groups.setdefault(key, {'source_vertices': {}, 'positions': [], 'ids': [], 'faces': [],
-                                             'colors': [], 'materials': [], 'slots': []})
+                                             'colors': [], 'normals': [], 'smooth': [], 'materials': [], 'slots': []})
             indices = []
-            for v, loop, feature in zip(face.vertices, face.loop_indices, ids):
+            for v, loop, feature in zip(vertices, loops, ids):
                 address = (obj.name, v)
                 index = group['source_vertices'].get(address)
                 if index is None:
@@ -55,6 +64,10 @@ def split_tile(infile, output):
                     group['ids'].append(feature)
                 indices.append(index)
                 group['colors'].append(tuple(color.data[loop if color.domain == 'CORNER' else v].color))
+                n = (normal_matrix @ data.corner_normals[loop].vector).normalized()
+                if not all(math.isfinite(value) for value in n):
+                    raise ValueError('Non-finite glTF corner normal')
+                group['normals'].append(tuple(n))
 
             material = data.materials[face.material_index] if face.material_index < len(data.materials) else None
             if material is None:
@@ -64,6 +77,7 @@ def split_tile(infile, output):
             if material not in group['materials']:
                 group['materials'].append(material)
             group['faces'].append(tuple(indices))
+            group['smooth'].append(face.use_smooth)
             group['slots'].append(group['materials'].index(material))
 
     if not groups:
@@ -75,19 +89,25 @@ def split_tile(infile, output):
     for key, group in sorted(groups.items(), key=lambda x: (-1 if x[0] is None else x[0])):
         label = 'Mixed ID faces' if key is None else f'VWorld feature {key:04d}'
         geo = bpy.data.meshes.new(label)
-        geo.from_pydata(group['positions'], [], group['faces'])
+        points = group['positions']
+        pivot = tuple((min(p[i] for p in points) + max(p[i] for p in points)) / 2 for i in range(3))
+        local = [tuple(point[i] - pivot[i] for i in range(3)) for point in points]
+        geo.from_pydata(local, [], group['faces'])
         geo.update()
         if geo.validate(verbose=False):
             raise ValueError('Feature mesh required Blender correction; not saved')
         for material in group['materials']:
             geo.materials.append(material)
-        for face, slot in zip(geo.polygons, group['slots']):
+        for face, slot, smooth in zip(geo.polygons, group['slots'], group['smooth']):
             face.material_index = slot
+            face.use_smooth = smooth
+        geo.normals_split_custom_set(group['normals'])
         attr = geo.attributes.new('_BATCHID', 'FLOAT', 'POINT')
         attr.data.foreach_set('value', group['ids'])
         colors = geo.color_attributes.new(name='Color', type='FLOAT_COLOR', domain='CORNER')
         colors.data.foreach_set('color', [value for rgba in group['colors'] for value in rgba])
         obj = bpy.data.objects.new(label, geo)
+        obj.location = pivot
         obj['vworld_tile'] = infile.stem
         obj['feature_id'] = -1 if key is None else key
         collection.objects.link(obj)
