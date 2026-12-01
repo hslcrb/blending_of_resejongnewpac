@@ -1,5 +1,5 @@
 import {Vector3} from 'three';
-import {WalkTriangles,triangleHeight,triangleBlocks,reachableHeight} from './jongnoWalkGeometry.js';
+import {WalkTriangles,hasProjectedWalkHeight,triangleHeight,triangleBlocks,reachableHeight} from './jongnoWalkGeometry.js';
 
 const groups={
     terrain:'terrain',district_terrain:'terrain',reference_surface:'terrain',
@@ -39,7 +39,10 @@ export function createJongnoWalk(getGroup,getBoundaries=()=>null) {
             while(p.task&&budget>0){
                 const next=p.task.next();
                 if(next.done){p.task=null;break;}
-                p.index.add(...next.value);budget--;
+                // Ground and water can only contribute a projected height.
+                // Vertical building walls still feed the body-cut collision.
+                if(p.kind==='solid'||hasProjectedWalkHeight(next.value))p.index.add(...next.value);
+                budget--;
                 if((budget&63)===0&&performance.now()>deadline)return false;
             }
         }

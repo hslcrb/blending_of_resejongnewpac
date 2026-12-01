@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {BufferGeometry,Float32BufferAttribute,Group,Mesh} from 'three';
-import {WalkTriangles,triangleBlocks,triangleHeight,reachableHeight} from '../src/jongnoWalkGeometry.js';
+import {WalkTriangles,hasProjectedWalkHeight,triangleBlocks,triangleHeight,reachableHeight} from '../src/jongnoWalkGeometry.js';
 import {createJongnoWalk} from '../src/jongnoWalk.js';
 
 const square=(y,a=-10,b=10)=>[
@@ -147,4 +147,30 @@ test('near-degenerate extrapolated triangle edges keep both body-height threshol
         assert.equal(legacyBlocks(t,x,z,0),true);
         assert.equal(triangleBlocks(t,x,z,0),true);
     }
+});
+
+test('ground index excludes triangles that cannot yield a height without removing sloped support',()=>{
+    const vertical=[[0,0,0],[1,2,0],[1,4,0]];
+    const sloped=[[0,0,0],[3,1,0],[0,2,3]];
+    const tiny=[[0,0,0],[1,1,0],[1,0,5e-9]];
+    for(const t of [vertical,tiny]){
+        assert.equal(hasProjectedWalkHeight(t),false);
+        assert.equal(triangleHeight(t,.2,0),null);
+    }
+    assert.equal(hasProjectedWalkHeight(sloped),true);
+    const group=new Group();
+    mesh(group,'district_terrain',[...vertical,...sloped]);
+    mesh(group,'roads',vertical);
+    const walk=createJongnoWalk(()=>group);
+    assert.equal(walk.update(.4,.4,40,100),true);
+    assert.ok(Number.isFinite(walk.height(.4,.4)));
+});
+
+test('degenerate projected wall remains solid and is not filtered from collision',()=>{
+    const group=new Group();
+    mesh(group,'district_terrain',square(0));
+    mesh(group,'building_vector',wall);
+    assert.equal(hasProjectedWalkHeight(wall.slice(0,3)),false);
+    const walk=createJongnoWalk(()=>group);walk.update(0,0,50,100);
+    assert.equal(walk.step(.1,0,0),null);
 });

@@ -1,5 +1,5 @@
 // Navigation uses only loaded, visible district triangles. No invisible plane.
-const CELL=8;
+const CELL=8,MIN_HEIGHT_DET=1e-8;
 const key=(x,z)=>`${x},${z}`;
 const cell=n=>Math.floor(n/CELL);
 
@@ -27,10 +27,14 @@ export class WalkTriangles {
     }
 }
 
+export function hasProjectedWalkHeight([a,b,c]){
+    return Math.abs((b[0]-a[0])*(c[2]-a[2])-(b[2]-a[2])*(c[0]-a[0]))>=MIN_HEIGHT_DET;
+}
+
 export function triangleHeight([a,b,c],x,z) {
     const abx=b[0]-a[0],abz=b[2]-a[2],acx=c[0]-a[0],acz=c[2]-a[2];
     const det=abx*acz-abz*acx;
-    if(Math.abs(det)<1e-8)return null;
+    if(!(Math.abs(det)>=MIN_HEIGHT_DET))return null;
     const rx=x-a[0],rz=z-a[2],u=(rx*acz-rz*acx)/det,v=(abx*rz-abz*rx)/det;
     if(u< -1e-7||v< -1e-7||u+v>1+1e-7)return null;
     return a[1]+u*(b[1]-a[1])+v*(c[1]-a[1]);
