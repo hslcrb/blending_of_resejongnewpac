@@ -7,6 +7,11 @@ import {createJongnoLayer,validateJongnoManifest} from '../src/jongnoLayer.js';
 const chunk=(id,kind='buildings',x=0)=>({id,kind,url:`/model/jongno-vworld/${id}.glb`,bounds:{min:[x,0,0],max:[x+10,10,10]},bytes:100});
 const manifest=chunks=>({version:1,coordinateSystem:'gltf-y-up',chunks});
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
+async function waitUntil(predicate){
+    const end=performance.now()+1000;
+    while(!predicate()&&performance.now()<end)await new Promise(resolve=>setTimeout(resolve,2));
+    assert.ok(predicate(),'stream did not settle before its test deadline');
+}
 const tileMesh=()=>{
     const root=new THREE.Group();
     const geometry=new THREE.BufferGeometry();
@@ -61,9 +66,9 @@ test('coarse coverage stays until every real tile loads and returns when a tile 
         stream.update(0);await tick();
         const coarse=objects.get(fallback.url);
         assert.equal(coarse.visible,true);
-        actualResolvers.get(a.url)();await tick();
+        actualResolvers.get(a.url)();await waitUntil(()=>stream.group.userData.loadedVectorTiles===1);
         assert.equal(coarse.visible,true,'one tile must not hide multi-tile fallback');
-        actualResolvers.get(b.url)();await tick();
+        actualResolvers.get(b.url)();await waitUntil(()=>stream.group.userData.loadedVectorTiles===2);
         assert.equal(coarse.visible,false);
         assert.equal(stream.group.userData.loadedVectorTiles,2);
         assert.equal(stream.group.userData.vectorOutputFaces,2);
