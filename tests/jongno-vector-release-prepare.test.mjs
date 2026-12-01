@@ -19,6 +19,8 @@ test('release preparation only stages, builds, installs and dry-runs in that ord
         environment:{CLOUDFLARE_API_TOKEN:'never-pass',PATH:'/opt/bin'},
         run:async(step,args,options)=>calls.push({step,args,options})});
     assert.deepEqual(calls.map(x=>x.step),['stage','build-local','install-local','dry-run']);
+    assert.equal(calls[1].options.command,process.platform==='win32'?'cmd.exe':'npm');
+    assert.match(calls[1].args.join(' '),/run build:worker/);
     assert.ok(calls.slice(0,3).every(x=>!x.args.includes('deploy')&&!x.args.includes('--deploy')));
     assert.ok(calls[3].args.includes('deploy')&&calls[3].args.includes('--dry-run'));
     assert.equal(calls[3].options.env.CLOUDFLARE_API_TOKEN,undefined);

@@ -4,17 +4,17 @@ import {mkdir,realpath} from 'node:fs/promises';
 import {basename,dirname,resolve} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 
-function runNode(step,args,options){
+function runLocal(step,args,{command=process.execPath,...options}){
     console.log('[jongno-local-release] '+step);
     return new Promise((resolve,reject)=>{
-        const child=spawn(process.execPath,args,{...options,stdio:'inherit'});
+        const child=spawn(command,args,{...options,stdio:'inherit'});
         child.once('error',reject);
         child.once('exit',(code,signal)=>code===0?resolve():reject(Error(step+' failed: '+(signal??code))));
     });
 }
 
 export async function prepareJongnoVectorRelease({
-    root, source, work, environment=process.env, run=runNode,
+    root, source, work, environment=process.env, run=runLocal,
 }){
     const project=await realpath(root), exports=await realpath(source);
     const destination=resolve(work), workRoot=resolve(await realpath(dirname(destination)),basename(destination));
@@ -29,7 +29,11 @@ export async function prepareJongnoVectorRelease({
     for(const key of Object.keys(dryEnv))
         if(/^(CLOUDFLARE|CF)_(API|ACCOUNT|TOKEN|ACCESS|GLOBAL)/i.test(key))delete dryEnv[key];
     await run('stage',['scripts/stage-jongno-vector-assets.mjs',exports,stage],{cwd:project,env:baseEnv});
-    await run('build-local',['scripts/build-cloudflare.mjs'],{cwd:project,env:baseEnv});
+    // The existing wrapper obtains npm's executable through npm run. Invoke
+    // a fixed literal on Windows; never interpolate caller paths into a shell.
+    const windows=process.platform==='win32';
+    await run('build-local',windows?['/d','/s','/c','npm run build:worker']:['run','build:worker'],
+        {cwd:project,env:baseEnv,command:windows?'cmd.exe':'npm'});
     await run('install-local',['scripts/apply-jongno-vector-worker-assets.mjs',stage],{cwd:project,env:baseEnv});
     await run('dry-run',['node_modules/wrangler/bin/wrangler.js','deploy','--dry-run','--outdir',dry],{cwd:project,env:dryEnv});
     return {stagedManifest:resolve(stage,'model/jongno-vworld/manifest.json'),dryRunOutput:dry,remoteDeploy:false};
