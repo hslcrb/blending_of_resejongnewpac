@@ -45,6 +45,7 @@ import { ALL_ADMIN_REGIONS, regionCodeFromName, regionCodeFromBuilding } from '.
 import { createEmbedBridge } from './embedBridge.js';
 import { latLonTo5186, geoToWorld, worldToGeo } from './mapProjection.js';
 import { createJongnoLayer } from './jongnoLayer.js';
+import { assertJongnoVectorBytes } from './jongnoVectorBytes.js';
 import { createJongnoWalk } from './jongnoWalk.js';
 
 const EMPTY_NATIONAL_LAYERS = Object.freeze([]);
@@ -764,11 +765,11 @@ export function BuildingViewer({ immersive = false, skyMode, mode, view, viewerR
             });
             return loaderPromise;
         };
-        const loadGltf = async (url, { signal }) => {
+        const loadGltf = async (url, { signal, expectedVector }) => {
             const [bytes, loader] = await Promise.all([
                 fetch(url, { signal }).then((response) => {
                     if (!response.ok) throw new Error(`Model request failed (${response.status})`);
-                    return response.arrayBuffer();
+                    return response.arrayBuffer().then(bytes=>expectedVector?assertJongnoVectorBytes(bytes,expectedVector,{signal}):bytes);
                 }),
                 getLoader(),
             ]);

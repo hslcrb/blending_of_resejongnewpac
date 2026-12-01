@@ -194,3 +194,25 @@ test('a revised building vector cannot resolve behind its older browser cache UR
     const updated={...tile,sha256:b,url:'/model/jongno-vector/real-cache--'+b+'.glb'};
     assert.notEqual(validateJongnoManifest(manifest([updated])).chunks[0].url,tile.url);
 });
+
+test('changed bytes cannot mount a baked tile or hide its coarse substitute',async()=>{
+    const originalFetch=globalThis.fetch,scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera();
+    const hash='b'.repeat(64);
+    const baked={...chunk('real-corrupt','building_vector'),sha256:hash,url:'/model/jongno-vector/real-corrupt--'+hash+'.glb'};
+    const fallback={...chunk('fallback','covered_buildings_fallback'),fallbackFor:[baked.id]};
+    globalThis.fetch=async()=>({ok:true,json:async()=>manifest([fallback,baked])});
+    const coarse=new THREE.Group();
+    const stream=createJongnoLayer({scene,camera,loadGltf:async(url,options)=>{
+        if(url===baked.url){
+            assert.deepEqual(options.expectedVector,{bytes:baked.bytes,sha256:hash});
+            throw Error('Jongno vector SHA-256 mismatch');
+        }
+        return {scene:coarse};
+    }});
+    try{
+        stream.update(0);await tick();await tick();
+        assert.equal(stream.group.userData.vectorFailedTiles,1);
+        assert.equal(stream.group.userData.loadedVectorTiles,0);
+        assert.equal(coarse.visible,true);
+    }finally{stream.dispose();globalThis.fetch=originalFetch;}
+});
