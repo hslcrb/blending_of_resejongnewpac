@@ -3,8 +3,9 @@ import {disposeModelResources} from './modelResources.js';
 import {bakeJongnoFacadeAsync} from './jongnoVectorFacade.js';
 
 const MANIFEST='/model/jongno-vworld/manifest.json';
-const VISIBLE_KINDS=new Set(['terrain','district_terrain','reference_surface','building','buildings','road','roads','water','building_textured','textured_building','covered_buildings_fallback']);
-const isActual=chunk=>chunk.kind==='textured_building'||chunk.kind==='building_textured';
+const VISIBLE_KINDS=new Set(['terrain','district_terrain','reference_surface','building','buildings','road','roads','water','building_textured','textured_building','covered_buildings_fallback','building_vector']);
+const isPhoto=chunk=>chunk.kind==='textured_building'||chunk.kind==='building_textured';
+const isActual=chunk=>isPhoto(chunk)||chunk.kind==='building_vector';
 const signature=chunk=>`${chunk.url}:${chunk.bytes||0}:${chunk.sha256||''}`;
 
 export function validateJongnoManifest(value) {
@@ -12,8 +13,11 @@ export function validateJongnoManifest(value) {
         throw new Error('Unsupported Jongno manifest');
     const ids=new Set();
     for(const chunk of value.chunks) {
-        if(typeof chunk.id!=='string'||ids.has(chunk.id)||typeof chunk.url!=='string'||!['/model/jongno-vworld/','/model/jongno-real/'].some(prefix=>chunk.url.startsWith(prefix))||chunk.url.includes('..'))
+        if(typeof chunk.id!=='string'||ids.has(chunk.id)||typeof chunk.url!=='string'||!['/model/jongno-vworld/','/model/jongno-real/','/model/jongno-vector/'].some(prefix=>chunk.url.startsWith(prefix))||chunk.url.includes('..'))
             throw new Error('Invalid Jongno chunk identity');
+        if(chunk.kind==='building_vector'&&
+            (!/^\/model\/jongno-vector\/real-[A-Za-z0-9_-]+\.glb$/.test(chunk.url)||!chunk.url.endsWith('/'+chunk.id+'.glb')))
+            throw new Error('Invalid Jongno vector tile path');
         ids.add(chunk.id);
         if(!['min','max'].every(key=>Array.isArray(chunk.bounds?.[key])&&chunk.bounds[key].length===3&&chunk.bounds[key].every(Number.isFinite))||chunk.bounds.min.some((v,i)=>v>chunk.bounds.max[i]))
             throw new Error('Invalid Jongno bounds');
@@ -50,6 +54,22 @@ function boundaryMask(rings) {
     texture.wrapS=texture.wrapT=THREE.ClampToEdgeWrapping;
     texture.minFilter=texture.magFilter=THREE.LinearFilter;
     return {texture,bounds:new THREE.Vector4(minX,minZ,maxX-minX,maxZ-minZ)};
+}
+
+function inspectVectorTile(root,chunk){
+    let faces=0;
+    root.traverse(object=>{
+        if(!object.isMesh)return;
+        const g=object.geometry,p=g?.getAttribute('position'),colors=g?.getAttribute('color');
+        const count=g?.index?.count??p?.count;
+        const materials=Array.isArray(object.material)?object.material:[object.material];
+        if(!p||!colors||colors.count!==p.count||g.getAttribute('uv')||!Number.isSafeInteger(count)||count<3||count%3||
+            materials.some(m=>!m?.vertexColors||Object.values(m).some(value=>value?.isTexture)))
+            throw Error('Invalid untextured vector GLB');
+        faces+=count/3;
+    });
+    if(!faces||chunk.vectorFaces!==undefined&&chunk.vectorFaces!==faces)throw Error('Incorrect vector triangle count');
+    return {sourceTriangles:chunk.sourceFaces??faces,outputTriangles:faces,displacedVertices:chunk.displacedVertices??0};
 }
 
 export function createJongnoLayer({scene,camera,loadGltf,onReady=()=>{},onProgress=()=>{},loadDistance=900,unloadDistance=1200,unloadDelay=15000,
@@ -155,7 +175,7 @@ export function createJongnoLayer({scene,camera,loadGltf,onReady=()=>{},onProgre
                 if(!stillWanted(chunk)){disposeModelResources(root);return;}
                 let vector=null;
                 if(isActual(chunk)){
-                    try{vector=await bakeTile(root,chunk);}
+                    try{vector=isPhoto(chunk)?await bakeTile(root,chunk):inspectVectorTile(root,chunk);}
                     catch(error){if(error.name!=='AbortError')vectorFailed.add(chunk.id);disposeModelResources(root);throw error;}
                     if(!vector||!stillWanted(chunk)){disposeModelResources(root);return;}
                 }

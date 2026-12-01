@@ -120,3 +120,27 @@ test('a failed vector conversion keeps coarse coverage and never mounts the phot
         assert.equal(roots.get(photo.url).parent,null);
     }finally{stream.dispose();globalThis.fetch=originalFetch;}
 });
+
+test('pre-baked vector GLBs stream as actual detail without a second photo conversion',async()=>{
+    const originalFetch=globalThis.fetch,scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera();
+    const baked={...chunk('real-vector','building_vector'),url:'/model/jongno-vector/real-vector.glb'};
+    const fallback={...chunk('fallback','covered_buildings_fallback'),fallbackFor:[baked.id]};
+    globalThis.fetch=async()=>({ok:true,json:async()=>manifest([fallback,baked])});
+    const nodes=new Map();
+    const stream=createJongnoLayer({scene,camera,loadGltf:async url=>{
+        const root=tileMesh();nodes.set(url,root);
+        const mesh=root.children[0];
+        mesh.material.vertexColors=true;
+        mesh.geometry.setAttribute('color',new THREE.Float32BufferAttribute([1,1,1,1,1,1,1,1,1],3));
+        root.userData.existingGeometry=mesh.geometry;
+        return {scene:root};
+    }});
+    try{
+        stream.update(0);await tick();await tick();
+        assert.equal(stream.group.userData.loadedVectorTiles,1);
+        assert.equal(stream.group.userData.vectorOutputFaces,1);
+        assert.equal(nodes.get(fallback.url).visible,false);
+        const root=nodes.get(baked.url);
+        assert.equal(root.children[0].geometry,root.userData.existingGeometry);
+    }finally{stream.dispose();globalThis.fetch=originalFetch;}
+});
