@@ -139,3 +139,12 @@ test('body broad-phase preserves mirrored walls, corner equality and determinist
         assert.equal(triangleBlocks(t,x,z,y,r),legacyBlocks(t,x,z,y,r));
     }
 });
+
+test('near-degenerate extrapolated triangle edges keep both body-height thresholds',()=>{
+    const fixtures=[[[0,.31999998,0],[1,0,0],[0,0,1]],[[0,1.75000002,0],[1,2,0],[0,2,1]]];
+    for(const t of fixtures){
+        const x=-6e-8,z=-6e-8;
+        assert.equal(legacyBlocks(t,x,z,0),true);
+        assert.equal(triangleBlocks(t,x,z,0),true);
+    }
+});

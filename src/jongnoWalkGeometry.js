@@ -51,15 +51,20 @@ function sliceBlocks(t,x,z,y,radius2) {
     return false;
 }
 
+const toleratedExtent=(min,max)=>2e-7*(max-min)+8*Number.EPSILON*Math.max(1,Math.abs(min),Math.abs(max));
+
 export function triangleBlocks(t,x,z,ground,radius=.34) {
     // The grid bins are coarser than the pedestrian. Cheaply reject triangles
     // whose outline and height are outside the body before calculating cuts.
     const [a,b,c]=t;
     const minX=Math.min(a[0],b[0],c[0]),maxX=Math.max(a[0],b[0],c[0]);
     const minZ=Math.min(a[2],b[2],c[2]),maxZ=Math.max(a[2],b[2],c[2]);
-    const r=Math.abs(radius)+2e-7*Math.max(maxX-minX,maxZ-minZ);
-    if(x<minX-r||x>maxX+r||z<minZ-r||z>maxZ+r||
-        Math.max(a[1],b[1],c[1])<ground+.32||Math.min(a[1],b[1],c[1])>ground+1.75)return false;
+    const r=Math.abs(radius)+Math.max(toleratedExtent(minX,maxX),toleratedExtent(minZ,maxZ));
+    if(x<minX-r||x>maxX+r||z<minZ-r||z>maxZ+r)return false;
+    // Barycentric height permits very slight edge extrapolation, so a raw
+    // Y extent could reject a genuine threshold hit at that tolerated edge.
+    const minY=Math.min(a[1],b[1],c[1]),maxY=Math.max(a[1],b[1],c[1]),yMargin=toleratedExtent(minY,maxY);
+    if(maxY+yMargin<ground+.32||minY-yMargin>ground+1.75)return false;
     // Real slanted walls, openings and bridges still use the same cuts.
     // Keep the segment coordinates in scalars, without temporary arrays.
     const r2=radius*radius;
