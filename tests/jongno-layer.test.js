@@ -144,3 +144,18 @@ test('pre-baked vector GLBs stream as actual detail without a second photo conve
         assert.equal(root.children[0].geometry,root.userData.existingGeometry);
     }finally{stream.dispose();globalThis.fetch=originalFetch;}
 });
+
+test('a city-size pending queue scores each chunk once per camera selection',async()=>{
+    const originalFetch=globalThis.fetch,scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera();
+    let distanceReads=0;
+    Object.defineProperty(camera.position,'x',{configurable:true,get(){distanceReads++;return 0;}});
+    const chunks=Array.from({length:160},(_,i)=>chunk('fallback-'+i,'covered_buildings_fallback',i*7));
+    globalThis.fetch=async()=>({ok:true,json:async()=>manifest(chunks)});
+    const stream=createJongnoLayer({scene,camera,loadGltf:async()=>({scene:new THREE.Group()})});
+    try{
+        stream.update(0);
+        await tick();await tick();
+        assert.equal(stream.group.userData.loadedChunks,chunks.length);
+        assert.ok(distanceReads<=chunks.length*2, 'excess camera distance calculations: '+distanceReads);
+    }finally{stream.dispose();globalThis.fetch=originalFetch;}
+});

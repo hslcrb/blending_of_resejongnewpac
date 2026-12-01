@@ -77,7 +77,7 @@ export function createJongnoLayer({scene,camera,loadGltf,onReady=()=>{},onProgre
     const group=new THREE.Group();group.name='Jongno · VWorld and measured terrain';scene.add(group);
     const controller=new AbortController(),loaded=new Map(),pending=new Map(),inflight=new Map(),failed=new Set(),vectorFailed=new Set();
     const uniforms={jongnoMask:{value:null},jongnoMaskBounds:{value:new THREE.Vector4()},jongnoMaskEnabled:{value:0},jongnoHaze:{value:scene.fog?.color||new THREE.Color(.53,.69,.78)}};
-    let bakeQueue=Promise.resolve();
+    let bakeQueue=Promise.resolve(),ranked=[],rankIndex=0;
     let destroyed=false,active=0,manifestBusy=false,lastRefresh=-Infinity,lastPump=-Infinity,boundaryKey='',desired=new Set(),catalog=new Map(),baseIds=new Set(),now=0;
     function decorate(root) {
         root.traverse(object=>{
@@ -121,7 +121,10 @@ export function createJongnoLayer({scene,camera,loadGltf,onReady=()=>{},onProgre
         bakeQueue=next.catch(()=>{});
         return next;
     }
-    const distance=chunk=>Math.hypot(...['x','y','z'].map((axis,i)=>Math.max(chunk.bounds.min[i]-camera.position[axis],0,camera.position[axis]-chunk.bounds.max[i])));
+    function distance(chunk){
+        const {min,max}=chunk.bounds,{x,y,z}=camera.position;
+        return Math.hypot(Math.max(min[0]-x,0,x-max[0]),Math.max(min[1]-y,0,y-max[1]),Math.max(min[2]-z,0,z-max[2]));
+    }
     const priority=chunk=>(chunk.kind==='terrain'||chunk.kind==='district_terrain'?-1e12:!isActual(chunk)?-500:50)+distance(chunk);
     function remove(id) {const item=loaded.get(id);if(item){disposeModelResources(item.root);loaded.delete(id);}}
     function syncVisibility() {
@@ -163,12 +166,18 @@ export function createJongnoLayer({scene,camera,loadGltf,onReady=()=>{},onProgre
         for(const [id,item]of loaded)if(isActual(item.chunk)&&!desired.has(id))remove(id);
         for(const id of pending.keys())if(!desired.has(id))pending.delete(id);
         for(const id of desired){const chunk=catalog.get(id);if(!inflight.has(id)&&!failed.has(id)&&loaded.get(id)?.signature!==signature(chunk))pending.set(id,chunk);}
+        // Score once at this camera selection, not for every comparison of
+        // every dispatch. The map remains the source of truth for eviction.
+        ranked=[...pending.values()].map(chunk=>({chunk,score:priority(chunk)})).sort((a,b)=>a.score-b.score);
+        rankIndex=0;
         syncVisibility();
     }
     function pump() {
         if(destroyed)return;
-        while(active<6&&pending.size) {
-            const chunk=[...pending.values()].sort((a,b)=>priority(a)-priority(b))[0];pending.delete(chunk.id);active++;
+        while(active<6&&rankIndex<ranked.length) {
+            const {chunk}=ranked[rankIndex++];
+            if(pending.get(chunk.id)!==chunk)continue;
+            pending.delete(chunk.id);active++;
             inflight.set(chunk.id,chunk);
             loadGltf(chunk.url,{signal:controller.signal}).then(async gltf=>{
                 const root=gltf.scene;
@@ -210,6 +219,6 @@ export function createJongnoLayer({scene,camera,loadGltf,onReady=()=>{},onProgre
     }
     return {group,
         update(time){now=time;if(time-lastRefresh>60000){lastRefresh=time;void refresh();}if(time-lastPump>500){lastPump=time;select();pump();}},
-        dispose(){destroyed=true;controller.abort();pending.clear();for(const item of loaded.values())disposeModelResources(item.root);loaded.clear();uniforms.jongnoMask.value?.dispose();group.removeFromParent();}
+        dispose(){destroyed=true;controller.abort();pending.clear();ranked=[];for(const item of loaded.values())disposeModelResources(item.root);loaded.clear();uniforms.jongnoMask.value?.dispose();group.removeFromParent();}
     };
 }
