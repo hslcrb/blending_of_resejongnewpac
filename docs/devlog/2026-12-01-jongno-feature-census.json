@@ -1,0 +1,377 @@
+{
+  "version": 1,
+  "sourceManifestSha256": "b9ed879a1d64f46a41205d790521792886321a850ba7c219be3badecb999e80a",
+  "totals": {
+    "tiles": 4609,
+    "sourceFaces": 2589128,
+    "outputFaces": 9891301,
+    "featureIds": 25076,
+    "detailedFeatureIds": 25022,
+    "unchangedFeatureIds": 54,
+    "mixedFaces": 0
+  },
+  "unchangedTileCount": 51,
+  "maxFeatureCountInAnUnchangedTile": 20,
+  "unchanged": [
+    {
+      "tileId": "real-B_4_139_260_d749b5d5c4",
+      "localFeatureIds": [
+        3
+      ],
+      "tileFeatureCount": 7
+    },
+    {
+      "tileId": "real-B_4_141_304_23036b68de",
+      "localFeatureIds": [
+        0
+      ],
+      "tileFeatureCount": 3
+    },
+    {
+      "tileId": "real-B_4_142_298_99579fc8ef",
+      "localFeatureIds": [
+        8
+      ],
+      "tileFeatureCount": 11
+    },
+    {
+      "tileId": "real-B_4_142_315_3b551e892b",
+      "localFeatureIds": [
+        4
+      ],
+      "tileFeatureCount": 6
+    },
+    {
+      "tileId": "real-B_4_145_336_574b262694",
+      "localFeatureIds": [
+        4,
+        11
+      ],
+      "tileFeatureCount": 12
+    },
+    {
+      "tileId": "real-B_4_145_343_cb186f5080",
+      "localFeatureIds": [
+        0
+      ],
+      "tileFeatureCount": 10
+    },
+    {
+      "tileId": "real-B_4_146_281_956a8af9f9",
+      "localFeatureIds": [
+        10
+      ],
+      "tileFeatureCount": 13
+    },
+    {
+      "tileId": "real-B_4_146_355_efe1af68d5",
+      "localFeatureIds": [
+        5
+      ],
+      "tileFeatureCount": 12
+    },
+    {
+      "tileId": "real-B_4_147_310_7fcf20af83",
+      "localFeatureIds": [
+        7
+      ],
+      "tileFeatureCount": 8
+    },
+    {
+      "tileId": "real-B_4_147_315_7aade1dd31",
+      "localFeatureIds": [
+        10
+      ],
+      "tileFeatureCount": 13
+    },
+    {
+      "tileId": "real-B_4_149_312_b36dedc1e6",
+      "localFeatureIds": [
+        5
+      ],
+      "tileFeatureCount": 9
+    },
+    {
+      "tileId": "real-B_4_150_249_e501a55fe8",
+      "localFeatureIds": [
+        2
+      ],
+      "tileFeatureCount": 3
+    },
+    {
+      "tileId": "real-B_4_150_329_5a31ed3dd8",
+      "localFeatureIds": [
+        1,
+        2,
+        5
+      ],
+      "tileFeatureCount": 6
+    },
+    {
+      "tileId": "real-B_4_150_343_6e98f49254",
+      "localFeatureIds": [
+        3
+      ],
+      "tileFeatureCount": 9
+    },
+    {
+      "tileId": "real-B_4_152_305_54395f32c9",
+      "localFeatureIds": [
+        1
+      ],
+      "tileFeatureCount": 6
+    },
+    {
+      "tileId": "real-B_4_153_283_ae91e5d3a1",
+      "localFeatureIds": [
+        0
+      ],
+      "tileFeatureCount": 1
+    },
+    {
+      "tileId": "real-B_4_153_342_3765cd8152",
+      "localFeatureIds": [
+        0
+      ],
+      "tileFeatureCount": 12
+    },
+    {
+      "tileId": "real-B_4_153_347_1be79a6390",
+      "localFeatureIds": [
+        3
+      ],
+      "tileFeatureCount": 19
+    },
+    {
+      "tileId": "real-B_4_153_362_1fd97701b9",
+      "localFeatureIds": [
+        7
+      ],
+      "tileFeatureCount": 13
+    },
+    {
+      "tileId": "real-B_4_155_336_46bd910fd6",
+      "localFeatureIds": [
+        1
+      ],
+      "tileFeatureCount": 7
+    },
+    {
+      "tileId": "real-B_4_157_288_700636a86c",
+      "localFeatureIds": [
+        1
+      ],
+      "tileFeatureCount": 2
+    },
+    {
+      "tileId": "real-B_4_158_279_96c9fcbcff",
+      "localFeatureIds": [
+        0
+      ],
+      "tileFeatureCount": 4
+    },
+    {
+      "tileId": "real-B_4_158_376_74c4040816",
+      "localFeatureIds": [
+        2
+      ],
+      "tileFeatureCount": 14
+    },
+    {
+      "tileId": "real-B_4_159_279_d59a4c1099",
+      "localFeatureIds": [
+        1
+      ],
+      "tileFeatureCount": 3
+    },
+    {
+      "tileId": "real-B_4_162_365_05d089ef86",
+      "localFeatureIds": [
+        19
+      ],
+      "tileFeatureCount": 20
+    },
+    {
+      "tileId": "real-B_4_163_271_cd338f4889",
+      "localFeatureIds": [
+        1
+      ],
+      "tileFeatureCount": 14
+    },
+    {
+      "tileId": "real-B_4_165_271_9aad66466a",
+      "localFeatureIds": [
+        3
+      ],
+      "tileFeatureCount": 15
+    },
+    {
+      "tileId": "real-B_4_166_322_c36aa2110b",
+      "localFeatureIds": [
+        1
+      ],
+      "tileFeatureCount": 2
+    },
+    {
+      "tileId": "real-B_4_167_326_94503b6fc0",
+      "localFeatureIds": [
+        0
+      ],
+      "tileFeatureCount": 6
+    },
+    {
+      "tileId": "real-B_4_167_329_14d7cfc508",
+      "localFeatureIds": [
+        18
+      ],
+      "tileFeatureCount": 19
+    },
+    {
+      "tileId": "real-B_4_167_331_950fb24cb6",
+      "localFeatureIds": [
+        5
+      ],
+      "tileFeatureCount": 16
+    },
+    {
+      "tileId": "real-B_4_170_331_389675c3db",
+      "localFeatureIds": [
+        10
+      ],
+      "tileFeatureCount": 17
+    },
+    {
+      "tileId": "real-B_4_170_337_11260024b3",
+      "localFeatureIds": [
+        1
+      ],
+      "tileFeatureCount": 3
+    },
+    {
+      "tileId": "real-B_4_171_331_e5650b63d1",
+      "localFeatureIds": [
+        8
+      ],
+      "tileFeatureCount": 11
+    },
+    {
+      "tileId": "real-B_4_173_322_6215c3dfa0",
+      "localFeatureIds": [
+        1
+      ],
+      "tileFeatureCount": 3
+    },
+    {
+      "tileId": "real-B_4_175_321_a8a2997098",
+      "localFeatureIds": [
+        0
+      ],
+      "tileFeatureCount": 2
+    },
+    {
+      "tileId": "real-B_4_178_334_78c386c08c",
+      "localFeatureIds": [
+        2
+      ],
+      "tileFeatureCount": 6
+    },
+    {
+      "tileId": "real-B_4_185_252_e4199f6d83",
+      "localFeatureIds": [
+        1
+      ],
+      "tileFeatureCount": 3
+    },
+    {
+      "tileId": "real-B_4_186_257_19916b890b",
+      "localFeatureIds": [
+        6
+      ],
+      "tileFeatureCount": 7
+    },
+    {
+      "tileId": "real-B_4_188_248_b416f01348",
+      "localFeatureIds": [
+        1
+      ],
+      "tileFeatureCount": 6
+    },
+    {
+      "tileId": "real-B_4_189_253_a875b0e03b",
+      "localFeatureIds": [
+        2
+      ],
+      "tileFeatureCount": 3
+    },
+    {
+      "tileId": "real-B_4_195_258_59ff289580",
+      "localFeatureIds": [
+        1
+      ],
+      "tileFeatureCount": 5
+    },
+    {
+      "tileId": "real-B_4_195_259_7056b13acb",
+      "localFeatureIds": [
+        1
+      ],
+      "tileFeatureCount": 4
+    },
+    {
+      "tileId": "real-B_4_205_251_301028cdf4",
+      "localFeatureIds": [
+        2
+      ],
+      "tileFeatureCount": 3
+    },
+    {
+      "tileId": "real-B_4_216_240_45724c7c3a",
+      "localFeatureIds": [
+        0
+      ],
+      "tileFeatureCount": 1
+    },
+    {
+      "tileId": "real-B_4_217_250_bdd38a2172",
+      "localFeatureIds": [
+        1
+      ],
+      "tileFeatureCount": 4
+    },
+    {
+      "tileId": "real-B_4_222_252_86e6427d42",
+      "localFeatureIds": [
+        1
+      ],
+      "tileFeatureCount": 2
+    },
+    {
+      "tileId": "real-B_4_231_275_74f821a23a",
+      "localFeatureIds": [
+        3
+      ],
+      "tileFeatureCount": 5
+    },
+    {
+      "tileId": "real-B_4_233_254_075523c119",
+      "localFeatureIds": [
+        0
+      ],
+      "tileFeatureCount": 1
+    },
+    {
+      "tileId": "real-B_4_235_290_ee38420e3c",
+      "localFeatureIds": [
+        0
+      ],
+      "tileFeatureCount": 3
+    },
+    {
+      "tileId": "real-B_4_243_237_55c0007f12",
+      "localFeatureIds": [
+        0
+      ],
+      "tileFeatureCount": 3
+    }
+  ]
+}
