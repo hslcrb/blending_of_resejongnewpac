@@ -96,3 +96,11 @@ test('spawn does not use the inside of a staged vector building roof footprint',
     const ready=walk.spawn(0,0);
     assert.ok(ready&&Math.hypot(ready.x,ready.z)>=3,'must spawn outside the solid roof');
 });
+
+test('collision-index readiness remains false while a visible building is only partially indexed',()=>{
+    const group=new Group();mesh(group,'terrain',square(0));mesh(group,'building_vector',wall);
+    const walk=createJongnoWalk(()=>group);
+    assert.equal(walk.update(0,0,1,10),false);
+    assert.equal(walk.update(0,0,1,10),false);
+    assert.equal(walk.update(0,0,200,100),true);
+});

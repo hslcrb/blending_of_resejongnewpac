@@ -40,9 +40,10 @@ export function createJongnoWalk(getGroup,getBoundaries=()=>null) {
                 const next=p.task.next();
                 if(next.done){p.task=null;break;}
                 p.index.add(...next.value);budget--;
-                if((budget&63)===0&&performance.now()>deadline)return;
+                if((budget&63)===0&&performance.now()>deadline)return false;
             }
         }
+        return active.every(p=>!p.task);
     }
     function sample(kind,x,z){
         let h=null;

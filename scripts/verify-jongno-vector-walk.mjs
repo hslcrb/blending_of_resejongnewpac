@@ -41,8 +41,11 @@ const bounds=()=>manifest.boundaryRings, get=()=>group;
 function measure(withBuilding){
     buildingRoot.visible=withBuilding;
     const walk=createJongnoWalk(get,bounds);
-    walk.update(x0,z0,250000,2000);
-    return walk;
+    let frames=0,ready=false;
+    const t=performance.now();
+    do { ready=walk.update(x0,z0);frames++; } while(!ready&&frames<300);
+    assert.ok(ready,'Collision index must settle before any coordinate check');
+    return {walk,frames,cpuMs:Math.round((performance.now()-t)*10)/10};
 }
 const actual=[];
 buildingRoot.updateWorldMatrix(true,true);
@@ -54,8 +57,8 @@ buildingRoot.traverse(o=>{
         actual.push([i,i+1,i+2].map(j=>v.fromBufferAttribute(p,indices?.getX(j)??j).applyMatrix4(o.matrixWorld).toArray()));
     }
 });
-const prior=measure(false);
-const fixed=measure(true);
+const beforeIndex=measure(false), afterIndex=measure(true);
+const prior=beforeIndex.walk, fixed=afterIndex.walk;
 let blocked,open,evaluated=0,collisions=0;
 for(let x=40.5;x<=89.5;x+=.8)for(let z=18.5;z<=43.75;z+=.8){
     const y=fixed.height(x,z);
@@ -77,4 +80,6 @@ assert.ok(blocked&&open);
 buildingRoot.removeFromParent();
 fixed.update(x0,z0,250000,2000);
 assert.equal(fixed.step(blocked.x,blocked.z,blocked.y),blocked.y);
-console.log(JSON.stringify({building:id,terrain:ground.id,roads:roads.map(x=>x.id),evaluated,collisionChecksChanged:collisions,blocked,open,obstructionReleased:true},null,2));
+const effort={beforeFrames:beforeIndex.frames,afterFrames:afterIndex.frames,beforeCpuMs:beforeIndex.cpuMs,afterCpuMs:afterIndex.cpuMs,
+    includesDisplayTiming:false};
+console.log(JSON.stringify({building:id,terrain:ground.id,roads:roads.map(x=>x.id),effort,evaluated,collisionChecksChanged:collisions,blocked,open,obstructionReleased:true},null,2));
