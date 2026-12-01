@@ -69,3 +69,30 @@ test('a photo tile unloading releases old collision instead of leaving an invisi
     building.removeFromParent();walk.update(0,0);
     assert.equal(walk.step(.1,0,0),0);
 });
+
+test('staged vector buildings still block walking after the coarse substitute is hidden',()=>{
+    const group=new Group();
+    mesh(group,'terrain',square(0));
+    const fallback=mesh(group,'covered_buildings_fallback',wall);
+    const walk=createJongnoWalk(()=>group);
+    walk.update(0,0);
+    assert.equal(walk.step(.1,0,0),null,'coarse wall blocks before detail loads');
+
+    const baked=mesh(group,'building_vector',wall);
+    fallback.visible=false;
+    walk.update(0,0);
+    assert.equal(walk.height(.1,0),0,'terrain stays available alongside the wall');
+    assert.equal(walk.step(.1,0,0),null,'baked detail must inherit solid collision');
+    assert.equal(walk.step(2,0,0),0,'adjacent open ground remains walkable');
+
+    baked.removeFromParent();walk.update(0,0);
+    assert.equal(walk.step(.1,0,0),0,'removed detail does not leave an invisible collider');
+});
+
+test('spawn does not use the inside of a staged vector building roof footprint',()=>{
+    const group=new Group();mesh(group,'terrain',square(0));
+    mesh(group,'building_vector',square(2,-3,3));
+    const walk=createJongnoWalk(()=>group);walk.update(0,0);
+    const ready=walk.spawn(0,0);
+    assert.ok(ready&&Math.hypot(ready.x,ready.z)>=3,'must spawn outside the solid roof');
+});

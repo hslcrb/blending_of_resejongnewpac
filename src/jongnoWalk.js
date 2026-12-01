@@ -4,7 +4,7 @@ import {WalkTriangles,triangleHeight,triangleBlocks,reachableHeight} from './jon
 const groups={
     terrain:'terrain',district_terrain:'terrain',reference_surface:'terrain',
     road:'road',roads:'road',water:'water',
-    building:'solid',buildings:'solid',building_textured:'solid',textured_building:'solid',covered_buildings_fallback:'solid',
+    building:'solid',buildings:'solid',building_textured:'solid',textured_building:'solid',building_vector:'solid',covered_buildings_fallback:'solid',
 };
 const within=(bounds,x,z,r=0)=>!bounds||(x>=bounds.min[0]-r&&x<=bounds.max[0]+r&&z>=bounds.min[2]-r&&z<=bounds.max[2]+r);
 
