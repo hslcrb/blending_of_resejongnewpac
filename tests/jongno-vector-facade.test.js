@@ -176,3 +176,13 @@ test('an off-centre photo mark can be retained when the exact centroid is unifor
     assert.equal(x.displacedVertices,0);
     assert.deepEqual([...roof.mesh.geometry.getAttribute('position').array].slice(-3),[1.5,2,.75]);
 });
+
+test('planar detection compares the displayed interpolation, not raw sRGB numbers',()=>{
+    const input=[0,2,0,3,2,0,0,2,3];
+    const srgb=x=>x<=.0031308?12.92*x:1.055*x**(1/2.4)-.055;
+    const linearRamp=fixture(input,u=>[srgb(u),srgb(u),srgb(u)]);
+    const encodedRamp=fixture(input,u=>[u,u,u]);
+    for(const x of [linearRamp,encodedRamp])x.geo.setAttribute('_batchid',new THREE.Uint16BufferAttribute([19,19,19],1));
+    assert.equal(bakeJongnoFacade(linearRamp.root,{readMap:linearRamp.readMap,maxExtraTriangles:2}).planarFeatureCount,0);
+    assert.equal(bakeJongnoFacade(encodedRamp.root,{readMap:encodedRamp.readMap,maxExtraTriangles:2}).planarFeatureCount,1);
+});

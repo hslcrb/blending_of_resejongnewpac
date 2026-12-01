@@ -117,6 +117,8 @@ function* allocateTile(descriptions,budget,depth){
     const candidates=[], groups=new Map(), planarGroups=new Map(), chosen=new Map(), reliefIds=new Set();
     const reliefUses=new Map(), expansions=[];
     let planarFeatureCount=0;
+    const workingSample=new THREE.Color(), displaySample=new THREE.Color();
+    const gammaSample=linear=>displaySample.setRGB(...linear).getRGB({},THREE.SRGBColorSpace);
     let used=0,displacedVertices=0;
     for(let i=0;i<descriptions.length;i++){
         const {faces}=descriptions[i];
@@ -190,11 +192,13 @@ function* allocateTile(descriptions,budget,depth){
         for(const face of planarGroups.get(id).sort(largest)){
             if(sampled++%12===0)yield;
             const corner=face.tex.map(uv=>sampleColor(face.binding,uv));
+            const linearCorners=corner.map(rgb=>vertexColor(workingSample,rgb,face.binding));
             let probe=null;
             for(const [u,v] of PLANAR_PROBES){
                 const actual=sampleColor(face.binding,interpolate(...face.tex,u,v));
-                const inferred=interpolate(...corner,u,v);
-                if(actual.some((c,k)=>Math.abs(c-inferred[k])>.025)){
+                const observed=gammaSample(vertexColor(workingSample,actual,face.binding));
+                const inferred=gammaSample(interpolate(...linearCorners,u,v));
+                if(['r','g','b'].some(key=>Math.abs(observed[key]-inferred[key])>.025)){
                     probe={u,v,rgb:actual};
                     break;
                 }
@@ -216,10 +220,7 @@ function* writeDescriptor({faces,batch},chosen){
         const index=positions.length/3;
         positions.push(...xyz);
         if(batch)featureValues.push(feature);
-        if(binding.sample){
-            color.setRGB(...rgb,binding.map?.colorSpace===THREE.LinearSRGBColorSpace?THREE.LinearSRGBColorSpace:THREE.SRGBColorSpace).multiply(binding.base);
-            colors.push(clamp(color.r),clamp(color.g),clamp(color.b));
-        } else colors.push(clamp(binding.base.r),clamp(binding.base.g),clamp(binding.base.b));
+        colors.push(...vertexColor(color,rgb,binding));
         return index;
     }
     for(const face of faces){
@@ -254,6 +255,15 @@ function* writeDescriptor({faces,batch},chosen){
     if(batch)geometry.setAttribute('batchid',new THREE.Float32BufferAttribute(featureValues,1));
     geometry.setIndex(indices);geometry.computeVertexNormals();geometry.computeBoundingSphere();
     return {geometry,sourceTriangles:faces.length,outputTriangles:indices.length/3};
+}
+
+// glTF stores linear vertex colours; compare the same interpolation used by
+// the renderer, then express the threshold in display sRGB signal units.
+function vertexColor(color,rgb,binding){
+    if(!binding.sample)return [clamp(binding.base.r),clamp(binding.base.g),clamp(binding.base.b)];
+    const source=binding.map?.colorSpace===THREE.LinearSRGBColorSpace?THREE.LinearSRGBColorSpace:THREE.SRGBColorSpace;
+    color.setRGB(...rgb,source).multiply(binding.base);
+    return [clamp(color.r),clamp(color.g),clamp(color.b)];
 }
 
 function sampleColor(binding,uv){
