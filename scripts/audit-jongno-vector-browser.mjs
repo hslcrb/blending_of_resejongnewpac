@@ -13,12 +13,15 @@ const engine=process.env.CHROMIUM_PATH;
 const bake=process.env.JONGNO_EXPORT_GLB==='1';
 const budget=Number(process.env.JONGNO_AUDIT_BUDGET??1800);
 if(!Number.isInteger(budget)||budget<0||budget>4096)throw Error('Invalid JONGNO_AUDIT_BUDGET');
-const manifest=JSON.parse(await readFile(resolve(root,'public/model/jongno-vworld/manifest.json'),'utf8'));
+const sourceManifest=await readFile(resolve(root,'public/model/jongno-vworld/manifest.json'));
+const sourceManifestSha256=createHash('sha256').update(sourceManifest).digest('hex');
+const manifest=JSON.parse(sourceManifest);
 const center=c=>Math.hypot(...[0,2].map(i=>(c.bounds.min[i]+c.bounds.max[i])/2));
 const all=manifest.chunks.filter(c=>['textured_building','building_textured'].includes(c.kind)).sort((a,b)=>center(a)-center(b)||a.id.localeCompare(b.id));
 const wanted=limit>0?all.slice(0,limit):all;
 const paths=new Set(all.map(x=>x.url));
-const ids=new Set(wanted.map(x=>x.id));
+const ids=new Map(wanted.map(x=>[x.id,x.sha256]));
+if([...ids.values()].some(sha=>!/^[a-f0-9]{64}$/.test(sha)))throw Error('Missing original tile hash');
 const exported=new Map();
 const html=`<!doctype html><html lang="ko"><body style="margin:0;background:#0e2031;color:#eef4fa;font:15px system-ui">
 <script type="importmap">{"imports":{"three":"/three/build/three.module.js"}}</script>
@@ -29,16 +32,22 @@ const html=`<!doctype html><html lang="ko"><body style="margin:0;background:#0e2
  import {bakeJongnoFacade} from '/facade.js';
  import {disposeModelResources} from '/resources.js';
  const loader=new GLTFLoader();
- const getAsset=async url=>{
+ const getAsset=async (url,sha)=>{
   const response=await fetch(url);
   if(!response.ok)throw Error("tile "+response.status);
   const raw=await response.arrayBuffer();
-  return {scene:(await loader.parseAsync(raw,new URL('.',new URL(url,location.href)).href)).scene,bytes:raw.byteLength};
+  let sourceSha256;
+  if(sha){
+   const digest=new Uint8Array(await crypto.subtle.digest('SHA-256',raw));
+   sourceSha256=Array.from(digest,b=>b.toString(16).padStart(2,'0')).join('');
+   if(sourceSha256!==sha)throw Error('Input tile SHA-256 mismatch');
+  }
+  return {sourceSha256,scene:(await loader.parseAsync(raw,new URL('.',new URL(url,location.href)).href)).scene,bytes:raw.byteLength};
  };
  window.convert=async (row,budget,exportGlb)=>{
   let asset;
   try{
-   asset=await getAsset(row.url);
+   asset=await getAsset(row.url,row.sha256);
    const t=performance.now(),stats=bakeJongnoFacade(asset.scene,{maxExtraTriangles:budget}),ms=performance.now()-t;
    let textureSlots=0,uvMeshes=0;
    asset.scene.traverse(o=>{
@@ -53,7 +62,7 @@ const html=`<!doctype html><html lang="ko"><body style="margin:0;background:#0e2
     const save=await fetch('/baked/'+encodeURIComponent(row.id),{method:'POST',body:bytes,headers:{'content-type':'model/gltf-binary'}});
     if(!save.ok)throw Error('Export failed: '+await save.text());
    }
-   return {id:row.id,...stats,textureSlots,uvMeshes,ms};
+   return {id:row.id,sourceSha256:asset.sourceSha256,...stats,textureSlots,uvMeshes,ms};
   }catch(error){return {id:row.id,error:error.message}}
   finally{if(asset)disposeModelResources(asset.scene)}
  };
@@ -112,7 +121,7 @@ const server=createServer(async (req,res)=>{
    const bytes=Buffer.concat(chunks), faces=verifyExport(bytes);
    const file=id+'.glb',dir=resolve(output,'glb'),temp=resolve(dir,id+'.'+randomUUID()+'.part');
    await writeFile(temp,bytes,{flag:'wx'});await rename(temp,resolve(dir,file));
-   exported.set(id,{id,file,bytes:bytes.length,faces,sha256:createHash('sha256').update(bytes).digest('hex')});
+   exported.set(id,{id,file,sourceSha256:ids.get(id),bytes:bytes.length,faces,sha256:createHash('sha256').update(bytes).digest('hex')});
    res.writeHead(201);return res.end();
   }catch(error){res.writeHead(422);return res.end(error.message);}
  }
@@ -154,14 +163,14 @@ try{
   const baked=wanted.map(row=>exported.get(row.id)).filter(Boolean);
   for(const row of results)if(!row.error&&exported.get(row.id)?.faces!==row.outputTriangles)
     throw Error('Exported face count differs: '+row.id);
-  await writeFile(resolve(output,'export-manifest.json'),JSON.stringify({version:1,coordinateSystem:'gltf-y-up',sourceCatalog:all.length,budget,files:baked},null,2)+'\n');
+  await writeFile(resolve(output,'export-manifest.json'),JSON.stringify({version:1,coordinateSystem:'gltf-y-up',sourceCatalog:all.length,sourceManifestSha256,budget,files:baked},null,2)+'\n');
   console.log('verified baked exports:',baked.length,'bytes:',baked.reduce((n,r)=>n+r.bytes,0));
  }
  const stats={catalog:all.length,attempted:wanted.length,converted:results.length-errors.length,withRelief:results.filter(r=>r.displacedVertices>0).length};
  for(const key of ['sourceTriangles','outputTriangles','facadeTriangles','displacedVertices','textureSlots','uvMeshes'])stats[key]=results.reduce((a,r)=>a+(r[key]??0),0);
  const times=results.filter(r=>!r.error).map(r=>r.ms).sort((a,b)=>a-b);
  stats.medianTileMs=times[Math.floor(times.length*.5)];stats.p95TileMs=times[Math.floor(times.length*.95)];
- await writeFile(resolve(output,'results.json'),JSON.stringify({stats,errors,tiles:results},null,2)+'\n');
+ await writeFile(resolve(output,'results.json'),JSON.stringify({sourceManifestSha256,stats,errors,tiles:results},null,2)+'\n');
  console.log(JSON.stringify(stats),JSON.stringify(errors.slice(0,8)));
  const landmark=wanted.slice(0,Math.min(wanted.length,12));
  for(const mode of ['original','mesh','wire']){

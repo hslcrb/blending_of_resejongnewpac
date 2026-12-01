@@ -3,6 +3,7 @@ import {createHash} from 'node:crypto';
 import {copyFile,link,lstat,mkdir,readFile,writeFile} from 'node:fs/promises';
 import {resolve,dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {assertJongnoVectorProvenance} from './jongno-vector-provenance.mjs';
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const [sourceArg,outArg]=process.argv.slice(2);
 if(!sourceArg||!outArg)throw Error('Usage: node scripts/stage-jongno-vector-assets.mjs EXPORT_DIR EMPTY_STAGE_DIR');
@@ -13,6 +14,7 @@ const manifest=JSON.parse(sourceBytes), report=JSON.parse(await readFile(resolve
 const sha=data=>createHash('sha256').update(data).digest('hex');
 const isPhoto=c=>c.kind==='textured_building'||c.kind==='building_textured';
 const photos=manifest.chunks.filter(isPhoto);
+const sourceManifestSha256=assertJongnoVectorProvenance(sourceBytes,manifest,report,baked);
 if(baked.version!==1||baked.coordinateSystem!==manifest.coordinateSystem||baked.sourceCatalog!==photos.length||
    baked.files.length!==photos.length||report.stats.converted!==photos.length||report.errors.length||
    report.stats.textureSlots||report.stats.uvMeshes)throw Error('Incomplete export; keep current district manifest');
@@ -33,7 +35,7 @@ for(const photo of photos){
  try{await link(input,dest)}catch(error){if(error.code!=='EXDEV')throw error;await copyFile(input,dest);}
  bytes+=x.bytes;priorBytes+=photo.bytes;
 }
-const next={...manifest,vectorEvidence:{sourceManifestSha256:sha(sourceBytes),exportCount:photos.length,bytes,priorBytes},
+const next={...manifest,vectorEvidence:{sourceManifestSha256,exportCount:photos.length,bytes,priorBytes},
  chunks:manifest.chunks.map(c=>{if(!isPhoto(c))return c;const x=index.get(c.id),s=stats.get(c.id);return {...c,kind:'building_vector',
     url:'/model/jongno-vector/'+x.file,bytes:x.bytes,sha256:x.sha256,vectorFaces:x.faces,sourceFaces:s.sourceTriangles,displacedVertices:s.displacedVertices};})};
 const manifestDir=resolve(out,'model/jongno-vworld');
