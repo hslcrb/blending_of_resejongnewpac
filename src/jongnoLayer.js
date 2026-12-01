@@ -85,6 +85,7 @@ export function createJongnoLayer({scene,camera,loadGltf,onReady=()=>{},onProgre
     const uniforms={jongnoMask:{value:null},jongnoMaskBounds:{value:new THREE.Vector4()},jongnoMaskEnabled:{value:0},jongnoHaze:{value:scene.fog?.color||new THREE.Color(.53,.69,.78)}};
     let bakeQueue=Promise.resolve(),ranked=[],rankIndex=0;
     let destroyed=false,active=0,manifestBusy=false,lastRefresh=-Infinity,lastPump=-Infinity,boundaryKey='',desired=new Set(),catalog=new Map(),baseIds=new Set(),now=0;
+    let coarseReadyLast=false,coarseCleanupPending=false;
     function decorate(root) {
         root.traverse(object=>{
             if(!object.isMesh)return;
@@ -140,6 +141,14 @@ export function createJongnoLayer({scene,camera,loadGltf,onReady=()=>{},onProgre
     }
     function remove(id) {const item=loaded.get(id);if(item){disposeModelResources(item.root);loaded.delete(id);}}
     function syncVisibility() {
+        if(destroyed)return;
+        const coarseReady=baseIds.size>0&&[...baseIds].every(id=>loaded.get(id)?.signature===signature(catalog.get(id)));
+        const announceReady=coarseReady&&!coarseReadyLast;
+        coarseReadyLast=coarseReady;
+        if(coarseReady&&coarseCleanupPending){
+            for(const [id,item]of loaded)if(!catalog.has(id)&&!isActual(item.chunk))remove(id);
+            coarseCleanupPending=false;
+        }
         const matches=(id,item)=>{
             const current=catalog.get(id);
             return Boolean(current&&item.signature===signature(current));
@@ -180,11 +189,7 @@ export function createJongnoLayer({scene,camera,loadGltf,onReady=()=>{},onProgre
         group.userData.vectorFailedTiles=vectorFailed.size;
         group.userData.expectedChunks=desired.size;
         onProgress(group.userData);
-        const coarseReady=baseIds.size>0&&[...baseIds].every(id=>loaded.get(id)?.signature===signature(catalog.get(id)));
-        if(coarseReady){
-            for(const [id,item]of loaded)if(!catalog.has(id)&&!isActual(item.chunk))remove(id);
-            onReady();
-        }
+        if(announceReady&&!destroyed)onReady();
     }
     function select() {
         if(destroyed)return;
@@ -228,7 +233,7 @@ export function createJongnoLayer({scene,camera,loadGltf,onReady=()=>{},onProgre
                 decorate(gltf.scene);gltf.scene.userData.jongnoKind=chunk.kind;gltf.scene.userData.jongnoBounds=chunk.bounds;group.add(gltf.scene);
                 const old=loaded.get(chunk.id);if(old){old.root.removeFromParent();disposeModelResources(old.root);}
                 loaded.set(chunk.id,{root:gltf.scene,signature:signature(chunk),chunk,vector,lastNeeded:now});
-                syncVisibility();
+                // The settlement path below publishes the committed result once.
             }).catch(error=>{
                 if(error.name!=='AbortError'&&stillWanted(chunk)){
                     failed.add(chunk.id);if(isActual(chunk))vectorFailed.add(chunk.id);group.userData.partial=true;
@@ -253,6 +258,7 @@ export function createJongnoLayer({scene,camera,loadGltf,onReady=()=>{},onProgre
                 uniforms.jongnoMaskEnabled.value=mask?1:0;boundaryKey=nextBoundaryKey;
             }
             catalog=new Map(manifest.chunks.filter(chunk=>!chunk.hidden&&VISIBLE_KINDS.has(chunk.kind)).map(chunk=>[chunk.id,chunk]));
+            coarseCleanupPending=true;
             failed.clear();vectorFailed.clear();group.userData.partial=false;
             select();pump();
         } catch(error) {if(error.name!=='AbortError')group.userData.partial=true;}

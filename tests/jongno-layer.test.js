@@ -263,3 +263,25 @@ test('refresh handles same-ID stale meshes honestly with or without coarse cover
         }
     }finally{globalThis.fetch=originalFetch;}
 });
+
+test('successful streamed tiles publish committed progress once and coarse readiness only on transition',async()=>{
+    const originalFetch=globalThis.fetch,scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera();
+    const chunks=[chunk('terrain','district_terrain'),...Array.from({length:23},(_,i)=>chunk(`coarse-${i}`,'covered_buildings_fallback',i*10))];
+    let current=chunks, progress=0, ready=0;
+    globalThis.fetch=async()=>({ok:true,json:async()=>manifest(current)});
+    const removed=chunks.at(-1);
+    const stream=createJongnoLayer({scene,camera,
+        loadGltf:async()=>({scene:new THREE.Group()}),onProgress:()=>progress++,onReady:()=>ready++});
+    try{
+        stream.update(0);await waitUntil(()=>stream.group.userData.loadedChunks===24&&ready>0);
+        assert.ok(progress<=chunks.length+2,'a successful result should not announce twice: '+progress);
+        assert.equal(ready,1);
+        stream.update(1000);stream.update(2000);
+        assert.equal(ready,1,'idle selection must not reannounce readiness');
+        current=chunks.filter(ch=>ch!==removed);
+        stream.update(62000);
+        await waitUntil(()=>stream.group.userData.loadedChunks===23);
+        assert.equal(stream.group.children.length,23,'obsolete coarse tile is removed even if the remaining layer was already ready');
+        assert.equal(ready,1);
+    }finally{stream.dispose();globalThis.fetch=originalFetch;}
+});
