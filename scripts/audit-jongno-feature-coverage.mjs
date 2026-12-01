@@ -56,16 +56,16 @@ export function readJongnoGlbFeatureFaces(bytes){
 }
 
 export function compareJongnoFeatureFaces(source,output){
- const lost=[],invented=[],decreased=[],detailed=[],unchanged=[];
+ const lost=[],invented=[],decreased=[],addedFaces=[],equalFaceCount=[];
  for(const [id,count] of [...source.features].sort((a,b)=>a[0]-b[0])){
   const next=output.features.get(id);
   if(next===undefined)lost.push(id);
   else if(next<count)decreased.push(id);
-  else if(next>count)detailed.push(id);
-  else unchanged.push(id);
+  else if(next>count)addedFaces.push(id);
+  else equalFaceCount.push(id);
  }
  for(const id of [...output.features.keys()].sort((a,b)=>a-b))if(!source.features.has(id))invented.push(id);
- return {lost,invented,decreased,detailed,unchanged,valid:!(lost.length||invented.length||decreased.length)&&source.mixed===output.mixed};
+ return {lost,invented,decreased,addedFaces,equalFaceCount,valid:!(lost.length||invented.length||decreased.length)&&source.mixed===0&&output.mixed===0};
 }
 
 async function main(){
@@ -74,12 +74,14 @@ async function main(){
  if(!exportFolder||!resultPath)throw Error('Usage: node scripts/audit-jongno-feature-coverage.mjs V2_EXPORT_DIR RESULT.json');
  const folder=resolve(exportFolder), publicRoot=resolve(root,'public');
  const manifestBytes=await readFile(resolve(publicRoot,'model/jongno-vworld/manifest.json'));
- const raw=JSON.parse(manifestBytes), exported=JSON.parse(await readFile(resolve(folder,'export-manifest.json')));
- if(exported.sourceManifestSha256!==hash(manifestBytes))throw Error('Export does not match original manifest');
+ const exportManifestBytes=await readFile(resolve(folder,'export-manifest.json'));
+ const raw=JSON.parse(manifestBytes), exported=JSON.parse(exportManifestBytes);
+ if(!Number.isSafeInteger(exported.version)||!Number.isSafeInteger(exported.budget)||exported.budget<0||
+    exported.sourceManifestSha256!==hash(manifestBytes))throw Error('Export does not match original manifest');
  const source=raw.chunks.filter(x=>['textured_building','building_textured'].includes(x.kind));
  const files=new Map(exported.files.map(x=>[x.id,x]));
  if(source.length!==files.size||files.size!==exported.files.length)throw Error('Incomplete export');
- const totals={tiles:0,sourceFaces:0,outputFaces:0,featureIds:0,detailedFeatureIds:0,unchangedFeatureIds:0,mixedFaces:0};
+ const totals={tiles:0,sourceFaces:0,outputFaces:0,featureIds:0,featuresWithAddedFaces:0,featuresWithEqualFaceCount:0,mixedFaces:0};
  const rows=[];
  for(const x of source){
   const y=files.get(x.id);
@@ -91,10 +93,11 @@ async function main(){
   const before=readJongnoGlbFeatureFaces(a), after=readJongnoGlbFeatureFaces(b), check=compareJongnoFeatureFaces(before,after);
   if(!check.valid||after.total!==y.faces||after.features.size!==y.featureCount)throw Error('Feature coverage mismatch: '+x.id);
   totals.tiles++;totals.sourceFaces+=before.total;totals.outputFaces+=after.total;totals.featureIds+=before.features.size;
-  totals.detailedFeatureIds+=check.detailed.length;totals.unchangedFeatureIds+=check.unchanged.length;totals.mixedFaces+=before.mixed;
-  rows.push({id:x.id,sourceFaces:before.total,outputFaces:after.total,detailed:check.detailed,unchanged:check.unchanged,mixedFaces:before.mixed});
+  totals.featuresWithAddedFaces+=check.addedFaces.length;totals.featuresWithEqualFaceCount+=check.equalFaceCount.length;totals.mixedFaces+=before.mixed;
+  rows.push({id:x.id,sourceFaces:before.total,outputFaces:after.total,addedFaces:check.addedFaces,equalFaceCount:check.equalFaceCount,mixedFaces:before.mixed});
  }
- await writeFile(resolve(resultPath),JSON.stringify({version:1,sourceManifestSha256:hash(manifestBytes),totals,tiles:rows})+'\n',{flag:'wx'});
+ await writeFile(resolve(resultPath),JSON.stringify({version:2,sourceManifestSha256:hash(manifestBytes),exportManifestSha256:hash(exportManifestBytes),
+  exportManifestVersion:exported.version,faceBudgetPerTile:exported.budget,totals,tiles:rows})+'\n',{flag:'wx'});
  console.log(JSON.stringify(totals));
 }
 

@@ -1,18 +1,21 @@
 {
-  "version": 1,
+  "version": 2,
   "sourceManifestSha256": "b9ed879a1d64f46a41205d790521792886321a850ba7c219be3badecb999e80a",
+  "exportManifestSha256": "fa84926dc8b5dfb91e776ce6bdd9ec9b6461ea8948733dc6029bce6885da2251",
+  "exportManifestVersion": 1,
+  "faceBudgetPerTile": 1800,
   "totals": {
     "tiles": 4609,
     "sourceFaces": 2589128,
     "outputFaces": 9891301,
     "featureIds": 25076,
-    "detailedFeatureIds": 25022,
-    "unchangedFeatureIds": 54,
+    "featuresWithAddedFaces": 25022,
+    "featuresWithEqualFaceCount": 54,
     "mixedFaces": 0
   },
-  "unchangedTileCount": 51,
-  "maxFeatureCountInAnUnchangedTile": 20,
-  "unchanged": [
+  "equalFaceCountTileCount": 51,
+  "maxFeatureCountInAnEqualFaceCountTile": 20,
+  "equalFaceCount": [
     {
       "tileId": "real-B_4_139_260_d749b5d5c4",
       "localFeatureIds": [
