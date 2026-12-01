@@ -140,16 +140,40 @@ export function createJongnoLayer({scene,camera,loadGltf,onReady=()=>{},onProgre
     }
     function remove(id) {const item=loaded.get(id);if(item){disposeModelResources(item.root);loaded.delete(id);}}
     function syncVisibility() {
+        const matches=(id,item)=>{
+            const current=catalog.get(id);
+            return Boolean(current&&item.signature===signature(current));
+        };
+        const stale=new Map(),replacing=new Set(),vector=[];
+        let actual=0;
+        for(const [id,item]of loaded)if(isActual(item.chunk)){
+            if(matches(id,item)){
+                item.root.visible=true;actual++;
+                if(item.vector)vector.push(item.vector);
+            }else stale.set(id,item);
+        }
         for(const item of loaded.values())if(item.chunk.kind==='covered_buildings_fallback'){
             const replacements=item.chunk.fallbackFor;
-            // A tile becoming unavailable restores its coarse geometry in the
-            // same update. Partly loaded coverage must never leave a city hole.
-            item.root.visible=!(replacements?.length&&replacements.every(id=>loaded.get(id)?.root.parent===group&&isActual(loaded.get(id).chunk)));
+            // A cached older mesh is never current coverage. Keep coarse visible
+            // while a same-ID revision loads or its downloaded bytes fail.
+            item.root.visible=!(replacements?.length&&replacements.every(id=>{
+                const current=loaded.get(id);
+                return current?.root.parent===group&&isActual(current.chunk)&&matches(id,current);
+            }));
+            if(stale.size&&item.root.visible)
+                for(const id of replacements??[])if(stale.has(id))replacing.add(id);
+        }
+        let displayedStale=0;
+        for(const [id,item]of stale){
+            // Some real tiles have no coarse substitute. Show only the last
+            // validated geometry as a visual fallback, never as current data.
+            item.root.visible=!replacing.has(id);
+            if(item.root.visible&&item.vector)displayedStale++;
         }
         group.userData.loadedChunks=loaded.size;
-        group.userData.loadedActualTiles=[...loaded.values()].filter(item=>isActual(item.chunk)).length;
-        const vector=[...loaded.values()].map(item=>item.vector).filter(Boolean);
+        group.userData.loadedActualTiles=actual;
         group.userData.loadedVectorTiles=vector.length;
+        group.userData.displayedStaleVectorTiles=displayedStale;
         group.userData.vectorSourceFaces=vector.reduce((n,row)=>n+row.sourceTriangles,0);
         group.userData.vectorOutputFaces=vector.reduce((n,row)=>n+row.outputTriangles,0);
         group.userData.vectorDisplacedVertices=vector.reduce((n,row)=>n+row.displacedVertices,0);

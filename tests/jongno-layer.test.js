@@ -216,3 +216,50 @@ test('changed bytes cannot mount a baked tile or hide its coarse substitute',asy
         assert.equal(coarse.visible,true);
     }finally{stream.dispose();globalThis.fetch=originalFetch;}
 });
+
+test('refresh handles same-ID stale meshes honestly with or without coarse coverage',async()=>{
+    const originalFetch=globalThis.fetch;
+    try{
+        for(const withFallback of [true,false]){
+            const scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera();
+            const id='real-updating', getTile=x=>({...chunk(id,'building_vector'),sha256:x.repeat(64),url:`/model/jongno-vector/${id}--${x.repeat(64)}.glb`});
+            const old=getTile('a'),updated=getTile('b');
+            const fallback={...chunk('fallback','covered_buildings_fallback'),fallbackFor:[id]};
+            const coarse=new THREE.Group(), makeVector=()=>{
+                const node=tileMesh(), m=node.children[0];
+                m.material.vertexColors=true;
+                m.geometry.setAttribute('color',new THREE.Float32BufferAttribute([1,1,1,1,1,1,1,1,1],3));
+                return node;
+            };
+            const resident=makeVector(),good=makeVector();
+            let serving=old, outcome='pending', release;
+            globalThis.fetch=async()=>({ok:true,json:async()=>manifest([...(withFallback?[fallback]:[]),serving])});
+            const stream=createJongnoLayer({scene,camera,loadGltf:async url=>{
+                if(url===fallback.url)return {scene:coarse};
+                if(url===old.url)return {scene:resident};
+                if(outcome==='pending')await new Promise(resolve=>{release=resolve;});
+                if(outcome==='fail')throw Error('Wrong payload');
+                return {scene:good};
+            }});
+            try{
+                stream.update(0);await waitUntil(()=>stream.group.userData.loadedVectorTiles===1);
+                if(withFallback)assert.equal(coarse.visible,false);
+                serving=updated;stream.update(61000);await waitUntil(()=>typeof release==='function');
+                assert.equal(stream.group.userData.loadedVectorTiles,0);
+                assert.equal(resident.visible,!withFallback);
+                assert.equal(stream.group.userData.displayedStaleVectorTiles,withFallback?0:1);
+                if(withFallback)assert.equal(coarse.visible,true);
+                outcome='fail';release();
+                await waitUntil(()=>stream.group.userData.vectorFailedTiles===1);
+                assert.equal(stream.group.userData.loadedVectorTiles,0);
+                assert.equal(resident.visible,!withFallback);
+                outcome='good';stream.update(122000);
+                await waitUntil(()=>stream.group.userData.loadedVectorTiles===1);
+                assert.equal(resident.parent,null);
+                assert.equal(good.visible,true);
+                assert.equal(stream.group.userData.displayedStaleVectorTiles,0);
+                if(withFallback)assert.equal(coarse.visible,false);
+            }finally{stream.dispose();}
+        }
+    }finally{globalThis.fetch=originalFetch;}
+});

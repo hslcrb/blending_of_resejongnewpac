@@ -786,6 +786,7 @@ export function BuildingViewer({ immersive = false, skyMode, mode, view, viewerR
             container.dataset.jongnoVectorTiles=String(stats.loadedVectorTiles||0);
             container.dataset.jongnoVectorFaces=String(stats.vectorOutputFaces||0);
             container.dataset.jongnoVectorFailures=String(stats.vectorFailedTiles||0);
+            container.dataset.jongnoVectorStaleTiles=String(stats.displayedStaleVectorTiles||0);
         }});
         theatre=createUnifiedTheatre({detail,camera,loadGltf,onState:onTheatreState,onLookAt:target=>{const direction=target.clone().sub(camera.position);yaw=Math.atan2(-direction.x,-direction.z);pitch=Math.atan2(direction.y,Math.hypot(direction.x,direction.z));camera.rotation.set(pitch,yaw,0,'YXZ');}});
         sceneRef.current.theatre=theatre;
