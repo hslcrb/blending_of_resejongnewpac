@@ -54,14 +54,15 @@ function mapDescriptor(object,readMap,samplers) {
         linear:new THREE.Matrix3().setFromMatrix4(object.matrixWorld)};
 }
 
-function writeDescriptor(d,budget,depth) {
+function* writeDescriptor(d,budget,depth) {
     const {p,uv,g,count,geometryGroups,binds,normalMatrix,linear}=d;
     const faces=[],positions=[],colors=[],indices=[];
     const vv=[new THREE.Vector3(),new THREE.Vector3(),new THREE.Vector3()];
-    const ab=new THREE.Vector3(),ac=new THREE.Vector3(),normal=new THREE.Vector3(),world=new THREE.Vector3();
+    const ab=new THREE.Vector3(),ac=new THREE.Vector3(),normal=new THREE.Vector3(),world=new THREE.Vector3(),worldAC=new THREE.Vector3(),normalScale=new THREE.Vector3();
     const color=new THREE.Color();
     let lastGroup=0,facadeTriangles=0,displacedVertices=0;
     for(let i=0;i<count;i+=3) {
+        if(i%96===0)yield;
         while(lastGroup+1<geometryGroups.length&&i>=geometryGroups[lastGroup].start+geometryGroups[lastGroup].count)lastGroup++;
         const binding=binds[geometryGroups[lastGroup].materialIndex];
         if(!binding)throw Error('Missing facade material binding');
@@ -74,10 +75,10 @@ function writeDescriptor(d,budget,depth) {
         if(tex&&!tex.every(a=>a.every(Number.isFinite)))throw Error('Non-finite facade UV');
         ab.subVectors(vv[1],vv[0]);ac.subVectors(vv[2],vv[0]);normal.crossVectors(ab,ac);
         // Dimension tests are in world metres, even on a scaled GLTF node.
-        const area=world.copy(ab).applyMatrix3(linear).cross(new THREE.Vector3().copy(ac).applyMatrix3(linear)).length()*.5;
+        const area=world.copy(ab).applyMatrix3(linear).cross(worldAC.copy(ac).applyMatrix3(linear)).length()*.5;
         normal.normalize();
         const worldNormal=world.copy(normal).applyMatrix3(normalMatrix).normalize();
-        const normScale=new THREE.Vector3().copy(normal).applyMatrix3(linear).length();
+        const normScale=normalScale.copy(normal).applyMatrix3(linear).length();
         const relief=Boolean(binding.sample&&area>.15&&Math.abs(worldNormal.y)<.38&&normScale>1e-8);
         faces.push({xyz,tex,binding,area,relief,normal:normal.toArray(),normScale,index:i});
     }
@@ -85,8 +86,9 @@ function writeDescriptor(d,budget,depth) {
     // Allocate geometry to large vertical surfaces first, never to roofs.
     // The unsupported/low contrast areas still use the real source mesh and
     // vertex colours; the output has no UV, images, or material texture slots.
-    const chosen=new Map();
+    const chosen=new Map();let candidatesSeen=0;
     for(const face of faces.filter(f=>f.relief).sort((a,b)=>b.area-a.area||a.index-b.index)) {
+        if(candidatesSeen++%12===0)yield;
         const steps=face.area>=16?7:face.area>=4?6:5;
         const cost=steps**2-1;
         if(cost>budget.left)continue;
@@ -118,6 +120,7 @@ function writeDescriptor(d,budget,depth) {
         return index;
     }
     for(const face of faces){
+        if(face.index%96===0)yield;
         const detail=chosen.get(face.index);
         if(!detail){
             const ids=face.xyz.map((xyz,j)=>point(xyz,face.binding.sample?sampleColor(face.binding,face.tex[j]):null,face.binding));
@@ -133,6 +136,7 @@ function writeDescriptor(d,budget,depth) {
             if(i+j+1<detail.steps)indices.push(ids[i+1][j],ids[i+1][j+1],ids[i][j+1]);
         }
     }
+    yield;
     const geometry=new THREE.BufferGeometry();
     geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
     geometry.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
@@ -146,42 +150,67 @@ function sampleColor(binding,uv){
     return value.map(clamp);
 }
 
-/** Atomically replace only loaded VWorld building tile meshes. */
-export function bakeJongnoFacade(root,{readMap=readFacadeImage,maxExtraTriangles=MAX_EXTRA,depth=MAX_DEPTH}={}){
+function* stageFacade(root,{readMap=readFacadeImage,maxExtraTriangles=MAX_EXTRA,depth=MAX_DEPTH}={}){
     if(!Number.isSafeInteger(maxExtraTriangles)||maxExtraTriangles<0||maxExtraTriangles>4096||!Number.isFinite(depth)||depth<=0||depth>MAX_DEPTH)
         throw Error('Unsafe facade limits');
     root.updateMatrixWorld(true);
-    const samplers=new Map(),staged=[],geometries=new Set(),materials=new Set(),textures=new Set(),images=new Set();
+    const samplers=new Map(),staged=[],geometries=new Set(),materials=new Set(),textures=new Set(),images=new Set(),meshes=[];
     const budget={left:maxExtraTriangles};
     const summary={meshes:0,sourceTriangles:0,outputTriangles:0,facadeTriangles:0,displacedVertices:0,textureSlots:0};
+    let committed=false;
+    root.traverse(o=>{if(o.isMesh)meshes.push(o);});
     try{
-        root.traverse(object=>{
-            if(!object.isMesh)return;
+        if(!meshes.length)throw Error('No Jongno facade meshes');
+        for(const object of meshes){
+            yield;
             const descriptor=mapDescriptor(object,readMap,samplers);
+            const out=yield* writeDescriptor(descriptor,budget,depth);
             const material=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.92,metalness:0});
-            let out;
-            try{out=writeDescriptor(descriptor,budget,depth)}catch(error){material.dispose();throw error;}
             staged.push({object,geometry:out.geometry,material});
             for(const key of ['sourceTriangles','outputTriangles','facadeTriangles','displacedVertices'])summary[key]+=out[key];
             summary.meshes++;
-        });
-        if(!staged.length)throw Error('No Jongno facade meshes');
-    }catch(error){
-        for(const x of staged){x.geometry.dispose();x.material.dispose();}
-        throw error;
-    }
-    for(const x of staged){
-        geometries.add(x.object.geometry);
-        for(const material of Array.isArray(x.object.material)?x.object.material:[x.object.material]){
-            if(!material)continue;
-            materials.add(material);
-            for(const property of Object.values(material))if(property?.isTexture)textures.add(property);
         }
-        x.object.geometry=x.geometry;x.object.material=x.material;
+        yield;
+        for(const x of staged){
+            geometries.add(x.object.geometry);
+            for(const material of Array.isArray(x.object.material)?x.object.material:[x.object.material]){
+                if(!material)continue;
+                materials.add(material);
+                for(const property of Object.values(material))if(property?.isTexture)textures.add(property);
+            }
+            x.object.geometry=x.geometry;x.object.material=x.material;
+        }
+        committed=true;
+        for(const texture of textures){if(texture.image?.close)images.add(texture.image);texture.dispose();}
+        for(const image of images)image.close();
+        for(const m of materials)m.dispose();
+        for(const g of geometries)g.dispose();
+        return summary;
+    }finally{
+        if(!committed)for(const x of staged){x.geometry.dispose();x.material.dispose();}
     }
-    for(const texture of textures){if(texture.image?.close)images.add(texture.image);texture.dispose();}
-    for(const image of images)image.close();
-    for(const m of materials)m.dispose();
-    for(const g of geometries)g.dispose();
-    return summary;
+}
+
+/** Synchronous counterpart for the offline coverage audit. */
+export function bakeJongnoFacade(root,options){
+    const job=stageFacade(root,options);
+    for(let step=job.next();;step=job.next())if(step.done)return step.value;
+}
+
+/** One atomic scene replacement, with bounded cooperative work before it. */
+export async function bakeJongnoFacadeAsync(root,{sliceMs=6,yieldControl=()=>new Promise(resolve=>setTimeout(resolve,0)),stillNeeded=()=>true,...options}={}){
+    if(!Number.isFinite(sliceMs)||sliceMs<0||sliceMs>16)throw Error('Invalid facade time slice');
+    const job=stageFacade(root,options);
+    let since=performance.now();
+    try{
+        for(;;){
+            if(!stillNeeded())throw new DOMException('Facade tile is no longer needed','AbortError');
+            const step=job.next();
+            if(step.done)return step.value;
+            if(performance.now()-since>=sliceMs){
+                await yieldControl();
+                since=performance.now();
+            }
+        }
+    }finally{job.return();}
 }

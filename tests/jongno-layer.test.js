@@ -7,6 +7,13 @@ import {createJongnoLayer,validateJongnoManifest} from '../src/jongnoLayer.js';
 const chunk=(id,kind='buildings',x=0)=>({id,kind,url:`/model/jongno-vworld/${id}.glb`,bounds:{min:[x,0,0],max:[x+10,10,10]},bytes:100});
 const manifest=chunks=>({version:1,coordinateSystem:'gltf-y-up',chunks});
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
+const tileMesh=()=>{
+    const root=new THREE.Group();
+    const geometry=new THREE.BufferGeometry();
+    geometry.setAttribute('position',new THREE.Float32BufferAttribute([0,0,0,1,0,0,0,1,0],3));
+    root.add(new THREE.Mesh(geometry,new THREE.MeshStandardMaterial()));
+    return root;
+};
 
 test('published Blender export meets browser coordinate and bounds contract',async()=>{
     const data=JSON.parse(await readFile(new URL('../public/model/jongno-vworld/manifest.json',import.meta.url)));
@@ -46,7 +53,7 @@ test('coarse coverage stays until every real tile loads and returns when a tile 
     globalThis.fetch=async()=>({ok:true,json:async()=>manifest([fallback,a,b])});
     const actualResolvers=new Map(),objects=new Map();
     const stream=createJongnoLayer({scene,camera,loadGltf:async url=>{
-        const root=new THREE.Group();objects.set(url,root);
+        const root=url.includes('real-')?tileMesh():new THREE.Group();objects.set(url,root);
         if(url.includes('real-'))await new Promise(resolve=>actualResolvers.set(url,resolve));
         return {scene:root};
     }});
@@ -58,6 +65,9 @@ test('coarse coverage stays until every real tile loads and returns when a tile 
         assert.equal(coarse.visible,true,'one tile must not hide multi-tile fallback');
         actualResolvers.get(b.url)();await tick();
         assert.equal(coarse.visible,false);
+        assert.equal(stream.group.userData.loadedVectorTiles,2);
+        assert.equal(stream.group.userData.vectorOutputFaces,2);
+        assert.equal(objects.get(a.url).children[0].material.vertexColors,true);
         camera.position.set(3000,2000,3000);stream.update(1000);await tick();
         assert.equal(coarse.visible,true);
         assert.equal(stream.group.userData.loadedActualTiles,0);
@@ -68,7 +78,7 @@ test('actual tile residency is capped and far tiles never fetch',async()=>{
     const originalFetch=globalThis.fetch,scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera(),requests=[];
     const chunks=[chunk('terrain','district_terrain'),...Array.from({length:8},(_,i)=>chunk(`real-${i}`,'textured_building',i*100)),chunk('real-far','textured_building',5000)];
     globalThis.fetch=async()=>({ok:true,json:async()=>manifest(chunks)});
-    const stream=createJongnoLayer({scene,camera,maxActualTiles:2,loadGltf:async url=>{requests.push(url);return {scene:new THREE.Group()};}});
+    const stream=createJongnoLayer({scene,camera,maxActualTiles:2,loadGltf:async url=>{requests.push(url);return {scene:url.includes('real-')?tileMesh():new THREE.Group()};}});
     try{
         stream.update(0);await tick();await tick();
         assert.equal(stream.group.userData.loadedActualTiles,2);
@@ -83,12 +93,30 @@ test('actual tile residency is capped and far tiles never fetch',async()=>{
 test('hysteresis keeps a recently needed real tile briefly outside load distance',async()=>{
     const originalFetch=globalThis.fetch,scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera();
     globalThis.fetch=async()=>({ok:true,json:async()=>manifest([chunk('terrain','district_terrain'),chunk('real','textured_building')])});
-    const stream=createJongnoLayer({scene,camera,loadGltf:async()=>({scene:new THREE.Group()})});
+    const stream=createJongnoLayer({scene,camera,loadGltf:async url=>({scene:url.includes('/real.')?tileMesh():new THREE.Group()})});
     try{
         stream.update(0);await tick();await tick();
         camera.position.x=1000;stream.update(1000);await tick();
         assert.equal(stream.group.userData.loadedActualTiles,1);
         stream.update(17000);await tick();
         assert.equal(stream.group.userData.loadedActualTiles,0);
+    }finally{stream.dispose();globalThis.fetch=originalFetch;}
+});
+
+test('a failed vector conversion keeps coarse coverage and never mounts the photo tile',async()=>{
+    const originalFetch=globalThis.fetch,scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera();
+    const photo=chunk('real-vector-fail','textured_building');
+    const fallback={...chunk('fallback','covered_buildings_fallback'),fallbackFor:[photo.id]};
+    globalThis.fetch=async()=>({ok:true,json:async()=>manifest([fallback,photo])});
+    const roots=new Map();
+    const stream=createJongnoLayer({scene,camera,loadGltf:async url=>{
+        const root=new THREE.Group();roots.set(url,root);return {scene:root};
+    }});
+    try{
+        stream.update(0);await tick();await tick();
+        assert.equal(stream.group.userData.vectorFailedTiles,1);
+        assert.equal(stream.group.userData.loadedVectorTiles,0);
+        assert.equal(roots.get(fallback.url).visible,true);
+        assert.equal(roots.get(photo.url).parent,null);
     }finally{stream.dispose();globalThis.fetch=originalFetch;}
 });

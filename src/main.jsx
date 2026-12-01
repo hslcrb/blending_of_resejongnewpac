@@ -780,7 +780,11 @@ export function BuildingViewer({ immersive = false, skyMode, mode, view, viewerR
         if (immersive) jongno = createJongnoLayer({scene, camera, loadGltf,onReady:()=>{
             districtReady=true;hideReplacedDistrictContext(detail);
             container.dataset.jongnoState='ready';
-            container.dataset.jongnoChunks=String(jongno?.group.userData.loadedChunks||0);
+            const stats=jongno?.group.userData;
+            container.dataset.jongnoChunks=String(stats?.loadedChunks||0);
+            container.dataset.jongnoVectorTiles=String(stats?.loadedVectorTiles||0);
+            container.dataset.jongnoVectorFaces=String(stats?.vectorOutputFaces||0);
+            container.dataset.jongnoVectorFailures=String(stats?.vectorFailedTiles||0);
         }});
         theatre=createUnifiedTheatre({detail,camera,loadGltf,onState:onTheatreState,onLookAt:target=>{const direction=target.clone().sub(camera.position);yaw=Math.atan2(-direction.x,-direction.z);pitch=Math.atan2(direction.y,Math.hypot(direction.x,direction.z));camera.rotation.set(pitch,yaw,0,'YXZ');}});
         sceneRef.current.theatre=theatre;

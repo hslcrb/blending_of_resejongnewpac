@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import {bakeJongnoFacade} from '../src/jongnoVectorFacade.js';
+import {bakeJongnoFacade,bakeJongnoFacadeAsync} from '../src/jongnoVectorFacade.js';
 
 function fixture(vertices, rgba = (u,v)=>u>.25&&u<.59&&v>.22&&v<.59 ? [.08,.09,.11] : [.8,.75,.69]) {
     const geo = new THREE.BufferGeometry();
@@ -57,4 +57,25 @@ test('unreadable photo leaves originals untouched rather than installing a parti
     assert.throws(()=>bakeJongnoFacade(z.root,{readMap:()=>null}),/sample/i);
     assert.equal(z.mesh.geometry,z.geo);
     assert.equal(z.mesh.material,z.material);
+});
+
+test('cooperative baking stays atomic when a tile is no longer needed',async()=>{
+    const w=fixture([0,0,0, 3,0,0, 0,3,0]);
+    let keep=true,yields=0;
+    await assert.rejects(bakeJongnoFacadeAsync(w.root,{
+        readMap:w.readMap,sliceMs:0,stillNeeded:()=>keep,
+        yieldControl:async()=>{yields++;keep=false;},
+    }),{name:'AbortError'});
+    assert.equal(yields,1);
+    assert.equal(w.mesh.geometry,w.geo);
+    assert.equal(w.mesh.material,w.material);
+});
+test('cooperative and synchronous baking produce the same edit',async()=>{
+    const a=fixture([0,0,0, 3,0,0, 0,3,0]),b=fixture([0,0,0, 3,0,0, 0,3,0]);
+    const one=bakeJongnoFacade(a.root,{readMap:a.readMap});
+    let yields=0;
+    const two=await bakeJongnoFacadeAsync(b.root,{readMap:b.readMap,sliceMs:0,yieldControl:async()=>{yields++;}});
+    assert.ok(yields>0);
+    assert.deepEqual(two,one);
+    assert.deepEqual(b.mesh.geometry.getAttribute('position').array,a.mesh.geometry.getAttribute('position').array);
 });

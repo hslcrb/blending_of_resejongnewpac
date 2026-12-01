@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {disposeModelResources} from './modelResources.js';
+import {bakeJongnoFacadeAsync} from './jongnoVectorFacade.js';
 
 const MANIFEST='/model/jongno-vworld/manifest.json';
 const VISIBLE_KINDS=new Set(['terrain','district_terrain','reference_surface','building','buildings','road','roads','water','building_textured','textured_building','covered_buildings_fallback']);
@@ -54,8 +55,9 @@ function boundaryMask(rings) {
 export function createJongnoLayer({scene,camera,loadGltf,onReady=()=>{},loadDistance=900,unloadDistance=1200,unloadDelay=15000,
     maxActualTiles=typeof navigator!=='undefined'&&navigator.deviceMemory<=4?48:typeof window!=='undefined'&&window.innerWidth<768?60:150}) {
     const group=new THREE.Group();group.name='Jongno · VWorld and measured terrain';scene.add(group);
-    const controller=new AbortController(),loaded=new Map(),pending=new Map(),inflight=new Map(),failed=new Set();
+    const controller=new AbortController(),loaded=new Map(),pending=new Map(),inflight=new Map(),failed=new Set(),vectorFailed=new Set();
     const uniforms={jongnoMask:{value:null},jongnoMaskBounds:{value:new THREE.Vector4()},jongnoMaskEnabled:{value:0},jongnoHaze:{value:scene.fog?.color||new THREE.Color(.53,.69,.78)}};
+    let bakeQueue=Promise.resolve();
     let destroyed=false,active=0,manifestBusy=false,lastRefresh=-Infinity,lastPump=-Infinity,boundaryKey='',desired=new Set(),catalog=new Map(),baseIds=new Set(),now=0;
     function decorate(root) {
         root.traverse(object=>{
@@ -84,6 +86,21 @@ export function createJongnoLayer({scene,camera,loadGltf,onReady=()=>{},loadDist
             }
         });
     }
+    function stillWanted(chunk) {
+        return !destroyed&&desired.has(chunk.id)&&catalog.has(chunk.id)&&signature(catalog.get(chunk.id))===signature(chunk);
+    }
+    function bakeTile(root,chunk) {
+        const next=bakeQueue.then(async()=>{
+            // At most one conversion enters a browser frame. Tile loading and
+            // eviction still keep the original request and residency limits.
+            if(!stillWanted(chunk))return null;
+            if(typeof requestAnimationFrame==='function')await new Promise(resolve=>requestAnimationFrame(resolve));
+            if(!stillWanted(chunk))return null;
+            return bakeJongnoFacadeAsync(root,{maxExtraTriangles:maxActualTiles<=60?1050:1800,stillNeeded:()=>stillWanted(chunk)});
+        });
+        bakeQueue=next.catch(()=>{});
+        return next;
+    }
     const distance=chunk=>Math.hypot(...['x','y','z'].map((axis,i)=>Math.max(chunk.bounds.min[i]-camera.position[axis],0,camera.position[axis]-chunk.bounds.max[i])));
     const priority=chunk=>(chunk.kind==='terrain'||chunk.kind==='district_terrain'?-1e12:!isActual(chunk)?-500:50)+distance(chunk);
     function remove(id) {const item=loaded.get(id);if(item){disposeModelResources(item.root);loaded.delete(id);}}
@@ -96,6 +113,12 @@ export function createJongnoLayer({scene,camera,loadGltf,onReady=()=>{},loadDist
         }
         group.userData.loadedChunks=loaded.size;
         group.userData.loadedActualTiles=[...loaded.values()].filter(item=>isActual(item.chunk)).length;
+        const vector=[...loaded.values()].map(item=>item.vector).filter(Boolean);
+        group.userData.loadedVectorTiles=vector.length;
+        group.userData.vectorSourceFaces=vector.reduce((n,row)=>n+row.sourceTriangles,0);
+        group.userData.vectorOutputFaces=vector.reduce((n,row)=>n+row.outputTriangles,0);
+        group.userData.vectorDisplacedVertices=vector.reduce((n,row)=>n+row.displacedVertices,0);
+        group.userData.vectorFailedTiles=vectorFailed.size;
         group.userData.expectedChunks=desired.size;
         const coarseReady=baseIds.size>0&&[...baseIds].every(id=>loaded.get(id)?.signature===signature(catalog.get(id)));
         if(coarseReady){
@@ -126,11 +149,18 @@ export function createJongnoLayer({scene,camera,loadGltf,onReady=()=>{},loadDist
         while(active<6&&pending.size) {
             const chunk=[...pending.values()].sort((a,b)=>priority(a)-priority(b))[0];pending.delete(chunk.id);active++;
             inflight.set(chunk.id,chunk);
-            loadGltf(chunk.url,{signal:controller.signal}).then(gltf=>{
-                if(destroyed||!desired.has(chunk.id)||!catalog.has(chunk.id)||signature(catalog.get(chunk.id))!==signature(chunk)){disposeModelResources(gltf.scene);return;}
+            loadGltf(chunk.url,{signal:controller.signal}).then(async gltf=>{
+                const root=gltf.scene;
+                if(!stillWanted(chunk)){disposeModelResources(root);return;}
+                let vector=null;
+                if(isActual(chunk)){
+                    try{vector=await bakeTile(root,chunk);}
+                    catch(error){if(error.name!=='AbortError')vectorFailed.add(chunk.id);disposeModelResources(root);throw error;}
+                    if(!vector||!stillWanted(chunk)){disposeModelResources(root);return;}
+                }
                 decorate(gltf.scene);gltf.scene.userData.jongnoKind=chunk.kind;gltf.scene.userData.jongnoBounds=chunk.bounds;group.add(gltf.scene);
                 const old=loaded.get(chunk.id);if(old){old.root.removeFromParent();disposeModelResources(old.root);}
-                loaded.set(chunk.id,{root:gltf.scene,signature:signature(chunk),chunk,lastNeeded:now});
+                loaded.set(chunk.id,{root:gltf.scene,signature:signature(chunk),chunk,vector,lastNeeded:now});
                 syncVisibility();
             }).catch(error=>{if(error.name!=='AbortError'){failed.add(chunk.id);group.userData.partial=true;}})
                 .finally(()=>{active--;inflight.delete(chunk.id);pump();syncVisibility();});
@@ -152,7 +182,7 @@ export function createJongnoLayer({scene,camera,loadGltf,onReady=()=>{},loadDist
                 uniforms.jongnoMaskEnabled.value=mask?1:0;boundaryKey=nextBoundaryKey;
             }
             catalog=new Map(manifest.chunks.filter(chunk=>!chunk.hidden&&VISIBLE_KINDS.has(chunk.kind)).map(chunk=>[chunk.id,chunk]));
-            failed.clear();group.userData.partial=false;
+            failed.clear();vectorFailed.clear();group.userData.partial=false;
             select();pump();
         } catch(error) {if(error.name!=='AbortError')group.userData.partial=true;}
         finally {manifestBusy=false;}
