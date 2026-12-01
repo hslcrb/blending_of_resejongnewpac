@@ -4,6 +4,8 @@ import * as THREE from 'three';
 // Budgets count actual output faces above the original tile geometry.
 const MAX_EXTRA = 1800;
 const MAX_DEPTH = .12;
+const PLANAR_PROBES=[[1/3,1/3],[.5,.25],[.25,.5],[.25,.25],
+    [1/6,1/6],[2/3,1/6],[1/6,2/3],[.5,1/6],[1/6,.5]];
 const clamp = x => Math.max(0,Math.min(1,x));
 const luminance = rgb => rgb[0]*.2126+rgb[1]*.7152+rgb[2]*.0722;
 const interpolate = (a,b,c,s,t) => a.map((value,k)=>value+(b[k]-value)*s+(c[k]-value)*t);
@@ -86,7 +88,8 @@ function* describeFaces(d) {
         const worldNormal=world.copy(normal).applyMatrix3(normalMatrix).normalize();
         const normScale=normalScale.copy(normal).applyMatrix3(linear).length();
         const relief=Boolean(!mixed&&binding.sample&&area>.15&&Math.abs(worldNormal.y)<.38&&normScale>1e-8);
-        faces.push({xyz,tex,features,binding,area,relief,normal:normal.toArray(),normScale,index:i});
+        faces.push({xyz,tex,features,binding,area,relief,
+            planar:!mixed&&Boolean(features&&binding.sample)&&area>.15,normal:normal.toArray(),normScale,index:i});
     }
 
     return {...d,faces,featureIds,mixedFeatureTriangles};
@@ -111,13 +114,20 @@ function makeRelief(face,steps,depth){
 }
 
 function* allocateTile(descriptions,budget,depth){
-    const candidates=[], groups=new Map(), chosen=new Map(), reliefIds=new Set();
+    const candidates=[], groups=new Map(), planarGroups=new Map(), chosen=new Map(), reliefIds=new Set();
+    const reliefUses=new Map(), expansions=[];
+    let planarFeatureCount=0;
     let used=0,displacedVertices=0;
     for(let i=0;i<descriptions.length;i++){
         const {faces}=descriptions[i];
         for(let j=0;j<faces.length;j++){
             if(j%128===0)yield;
             const face=faces[j];
+            if(face.planar){
+                const key=face.features[0];
+                if(!planarGroups.has(key))planarGroups.set(key,[]);
+                planarGroups.get(key).push(face);
+            }
             if(!face.relief)continue;
             candidates.push(face);
             // Missing source IDs are grouped by original primitive, but never
@@ -129,13 +139,17 @@ function* allocateTile(descriptions,budget,depth){
     }
     const largest=(a,b)=>b.area-a.area||a.xyz[0][0]-b.xyz[0][0]||a.xyz[0][1]-b.xyz[0][1]||
         a.xyz[0][2]-b.xyz[0][2]||a.index-b.index;
-    function use(face,steps){
+    function use(face,steps,expansion=false){
         const cost=steps**2-1;
         if(chosen.has(face)||used+cost>budget)return false;
         const detail=makeRelief(face,steps,depth);
         if(!detail)return false;
         chosen.set(face,detail);used+=cost;displacedVertices+=detail.changed;
-        if(face.features)reliefIds.add(face.features[0]);
+        if(face.features){
+            const id=face.features[0];
+            reliefIds.add(id);reliefUses.set(id,(reliefUses.get(id)??0)+1);
+        }
+        if(expansion)expansions.push(face);
         return true;
     }
     // First give each eligible feature a chance at one low-cost wall, across
@@ -153,10 +167,46 @@ function* allocateTile(descriptions,budget,depth){
             if(sampled++%12===0)yield;
             const steps=face.area>=16?7:face.area>=4?6:5;
             if(used+24>budget)break;
-            use(face,used+steps**2-1<=budget?steps:5);
+            use(face,used+steps**2-1<=budget?steps:5,true);
         }
     }
-    return {chosen,facadeTriangles:chosen.size,displacedVertices,reliefFeatureCount:reliefIds.size};
+    // Preserve at least one relief face for every originally refined feature.
+    // If necessary, trade a *redundant* late expansion for colour coverage on
+    // another feature. A centre fan never adds points to boundary edges.
+    let facadeTriangles=chosen.size;
+    function makePlanarRoom(){
+        while(used+2>budget&&expansions.length){
+            const face=expansions.pop(), id=face.features?.[0];
+            if(id===undefined||reliefUses.get(id)<=1)continue;
+            const detail=chosen.get(face);
+            chosen.delete(face); reliefUses.set(id,reliefUses.get(id)-1);
+            used-=detail.steps**2-1; displacedVertices-=detail.changed;facadeTriangles--;
+        }
+        return used+2<=budget;
+    }
+    planar: for(const id of [...planarGroups.keys()].sort((a,b)=>a-b)){
+        if(used+2>budget&&!expansions.length)break;
+        if(reliefIds.has(id))continue;
+        for(const face of planarGroups.get(id).sort(largest)){
+            if(sampled++%12===0)yield;
+            const corner=face.tex.map(uv=>sampleColor(face.binding,uv));
+            let probe=null;
+            for(const [u,v] of PLANAR_PROBES){
+                const actual=sampleColor(face.binding,interpolate(...face.tex,u,v));
+                const inferred=interpolate(...corner,u,v);
+                if(actual.some((c,k)=>Math.abs(c-inferred[k])>.025)){
+                    probe={u,v,rgb:actual};
+                    break;
+                }
+            }
+            if(!probe)continue;
+            if(!makePlanarRoom())break planar;
+            chosen.set(face,{planar:true,corner,probe});
+            used+=2;planarFeatureCount++;
+            break;
+        }
+    }
+    return {chosen,facadeTriangles,displacedVertices,reliefFeatureCount:reliefIds.size,planarFeatureCount,planarTriangles:planarFeatureCount};
 }
 
 function* writeDescriptor({faces,batch},chosen){
@@ -178,6 +228,13 @@ function* writeDescriptor({faces,batch},chosen){
         if(!detail){
             const ids=face.xyz.map((xyz,j)=>point(xyz,face.binding.sample?sampleColor(face.binding,face.tex[j]):null,face.binding,face.features?.[j]));
             indices.push(...ids);continue;
+        }
+        if(detail.planar){
+            const feature=face.features[0], ids=face.xyz.map((xyz,i)=>point(xyz,detail.corner[i],face.binding,feature));
+            const {u,v,rgb}=detail.probe;
+            const middle=point(interpolate(...face.xyz,u,v),rgb,face.binding,feature);
+            indices.push(ids[0],ids[1],middle,ids[1],ids[2],middle,ids[2],ids[0],middle);
+            continue;
         }
         const ids=Array.from({length:detail.steps+1},()=>[]);
         for(const q of detail.grid){
@@ -210,7 +267,7 @@ function* stageFacade(root,{readMap=readFacadeImage,maxExtraTriangles=MAX_EXTRA,
         throw Error('Unsafe facade limits');
     root.updateMatrixWorld(true);
     const samplers=new Map(),staged=[],geometries=new Set(),materials=new Set(),textures=new Set(),images=new Set(),meshes=[],prepared=[];
-    const summary={meshes:0,sourceTriangles:0,outputTriangles:0,facadeTriangles:0,displacedVertices:0,mixedFeatureTriangles:0,featureCount:0,reliefFeatureCount:0,textureSlots:0};
+    const summary={meshes:0,sourceTriangles:0,outputTriangles:0,facadeTriangles:0,displacedVertices:0,mixedFeatureTriangles:0,featureCount:0,reliefFeatureCount:0,planarFeatureCount:0,planarTriangles:0,textureSlots:0};
     const features=new Set();
     let committed=false;
     root.traverse(o=>{if(o.isMesh)meshes.push(o);});
@@ -221,8 +278,8 @@ function* stageFacade(root,{readMap=readFacadeImage,maxExtraTriangles=MAX_EXTRA,
             const descriptor=mapDescriptor(object,readMap,samplers);
             prepared.push(yield* describeFaces(descriptor));
         }
-        const {chosen,facadeTriangles,displacedVertices,reliefFeatureCount}=yield* allocateTile(prepared,maxExtraTriangles,depth);
-        Object.assign(summary,{facadeTriangles,displacedVertices,reliefFeatureCount});
+        const {chosen,...detail}=yield* allocateTile(prepared,maxExtraTriangles,depth);
+        Object.assign(summary,detail);
         for(const description of prepared){
             const out=yield* writeDescriptor(description,chosen);
             const material=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.92,metalness:0});

@@ -19,7 +19,11 @@ const manifest=JSON.parse(sourceManifest);
 const center=c=>Math.hypot(...[0,2].map(i=>(c.bounds.min[i]+c.bounds.max[i])/2));
 const all=manifest.chunks.filter(c=>['textured_building','building_textured'].includes(c.kind)).sort((a,b)=>center(a)-center(b)||a.id.localeCompare(b.id));
 const only=process.env.JONGNO_AUDIT_ONLY;
-const wanted=only?all.filter(row=>row.id===only):limit>0?all.slice(0,limit):all;
+const listPath=process.env.JONGNO_AUDIT_IDS_FILE;
+if(only&&listPath)throw Error('Choose only one tile selector');
+const list=listPath?new Set((await readFile(listPath,'utf8')).trim().split(/\s+/)):null;
+const wanted=only?all.filter(row=>row.id===only):list?all.filter(row=>list.has(row.id)):limit>0?all.slice(0,limit):all;
+if(list&&wanted.length!==list.size)throw Error('One or more requested tile IDs are missing');
 if(!wanted.length)throw Error('No requested tiles');
 const paths=new Set(all.map(x=>x.url));
 const ids=new Map(wanted.map(x=>[x.id,x.sha256]));
@@ -192,11 +196,11 @@ try{
   const baked=wanted.map(row=>exported.get(row.id)).filter(Boolean);
   for(const row of results)if(!row.error&&(exported.get(row.id)?.faces!==row.outputTriangles||exported.get(row.id)?.featureCount!==row.featureCount))
     throw Error('Exported face count differs: '+row.id);
-  await writeFile(resolve(output,'export-manifest.json'),JSON.stringify({version:1,coordinateSystem:'gltf-y-up',sourceCatalog:all.length,sourceManifestSha256,budget,files:baked},null,2)+'\n');
+  await writeFile(resolve(output,'export-manifest.json'),JSON.stringify({version:1,coordinateSystem:'gltf-y-up',sourceCatalog:all.length,sourceManifestSha256,budget,profile:'relief-then-planar-colour-v3',files:baked},null,2)+'\n');
   console.log('verified baked exports:',baked.length,'bytes:',baked.reduce((n,r)=>n+r.bytes,0));
  }
  const stats={catalog:all.length,attempted:wanted.length,converted:results.length-errors.length,withRelief:results.filter(r=>r.displacedVertices>0).length};
- for(const key of ['sourceTriangles','outputTriangles','facadeTriangles','displacedVertices','featureCount','reliefFeatureCount','mixedFeatureTriangles','textureSlots','uvMeshes'])stats[key]=results.reduce((a,r)=>a+(r[key]??0),0);
+ for(const key of ['sourceTriangles','outputTriangles','facadeTriangles','displacedVertices','featureCount','reliefFeatureCount','planarFeatureCount','planarTriangles','mixedFeatureTriangles','textureSlots','uvMeshes'])stats[key]=results.reduce((a,r)=>a+(r[key]??0),0);
  const times=results.filter(r=>!r.error).map(r=>r.ms).sort((a,b)=>a-b);
  stats.medianTileMs=times[Math.floor(times.length*.5)];stats.p95TileMs=times[Math.floor(times.length*.95)];
  await writeFile(resolve(output,'results.json'),JSON.stringify({sourceManifestSha256,stats,errors,tiles:results},null,2)+'\n');
