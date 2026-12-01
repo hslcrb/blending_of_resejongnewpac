@@ -45,6 +45,7 @@ import { ALL_ADMIN_REGIONS, regionCodeFromName, regionCodeFromBuilding } from '.
 import { createEmbedBridge } from './embedBridge.js';
 import { latLonTo5186, geoToWorld, worldToGeo } from './mapProjection.js';
 import { createJongnoLayer } from './jongnoLayer.js';
+import { assertJongnoVectorBytes } from './jongnoVectorBytes.js';
 import { createJongnoWalk } from './jongnoWalk.js';
 
 const EMPTY_NATIONAL_LAYERS = Object.freeze([]);
@@ -764,11 +765,11 @@ export function BuildingViewer({ immersive = false, skyMode, mode, view, viewerR
             });
             return loaderPromise;
         };
-        const loadGltf = async (url, { signal }) => {
+        const loadGltf = async (url, { signal, expectedVector }) => {
             const [bytes, loader] = await Promise.all([
                 fetch(url, { signal }).then((response) => {
                     if (!response.ok) throw new Error(`Model request failed (${response.status})`);
-                    return response.arrayBuffer();
+                    return response.arrayBuffer().then(bytes=>expectedVector?assertJongnoVectorBytes(bytes,expectedVector,{signal}):bytes);
                 }),
                 getLoader(),
             ]);
@@ -780,7 +781,12 @@ export function BuildingViewer({ immersive = false, skyMode, mode, view, viewerR
         if (immersive) jongno = createJongnoLayer({scene, camera, loadGltf,onReady:()=>{
             districtReady=true;hideReplacedDistrictContext(detail);
             container.dataset.jongnoState='ready';
-            container.dataset.jongnoChunks=String(jongno?.group.userData.loadedChunks||0);
+        },onProgress:stats=>{
+            container.dataset.jongnoChunks=String(stats.loadedChunks||0);
+            container.dataset.jongnoVectorTiles=String(stats.loadedVectorTiles||0);
+            container.dataset.jongnoVectorFaces=String(stats.vectorOutputFaces||0);
+            container.dataset.jongnoVectorFailures=String(stats.vectorFailedTiles||0);
+            container.dataset.jongnoVectorStaleTiles=String(stats.displayedStaleVectorTiles||0);
         }});
         theatre=createUnifiedTheatre({detail,camera,loadGltf,onState:onTheatreState,onLookAt:target=>{const direction=target.clone().sub(camera.position);yaw=Math.atan2(-direction.x,-direction.z);pitch=Math.atan2(direction.y,Math.hypot(direction.x,direction.z));camera.rotation.set(pitch,yaw,0,'YXZ');}});
         sceneRef.current.theatre=theatre;

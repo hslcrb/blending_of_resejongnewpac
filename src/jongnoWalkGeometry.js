@@ -1,5 +1,5 @@
 // Navigation uses only loaded, visible district triangles. No invisible plane.
-const CELL=8;
+const CELL=8,MIN_HEIGHT_DET=1e-8;
 const key=(x,z)=>`${x},${z}`;
 const cell=n=>Math.floor(n/CELL);
 
@@ -27,34 +27,53 @@ export class WalkTriangles {
     }
 }
 
+export function hasProjectedWalkHeight([a,b,c]){
+    return Math.abs((b[0]-a[0])*(c[2]-a[2])-(b[2]-a[2])*(c[0]-a[0]))>=MIN_HEIGHT_DET;
+}
+
 export function triangleHeight([a,b,c],x,z) {
     const abx=b[0]-a[0],abz=b[2]-a[2],acx=c[0]-a[0],acz=c[2]-a[2];
     const det=abx*acz-abz*acx;
-    if(Math.abs(det)<1e-8)return null;
+    if(!(Math.abs(det)>=MIN_HEIGHT_DET))return null;
     const rx=x-a[0],rz=z-a[2],u=(rx*acz-rz*acx)/det,v=(abx*rz-abz*rx)/det;
     if(u< -1e-7||v< -1e-7||u+v>1+1e-7)return null;
     return a[1]+u*(b[1]-a[1])+v*(c[1]-a[1]);
 }
 
-function distSq(a,b,x,z) {
-    const dx=b[0]-a[0],dz=b[2]-a[2];
-    const t=Math.max(0,Math.min(1,((x-a[0])*dx+(z-a[2])*dz)/(dx*dx+dz*dz||1)));
-    return (a[0]+dx*t-x)**2+(a[2]+dz*t-z)**2;
+function sliceBlocks(t,x,z,y,radius2) {
+    let first=false, ax=0, az=0;
+    for(let i=0;i<3;i++){
+        const a=t[i],b=t[(i+1)%3];
+        if((a[1]<y)===(b[1]<y))continue;
+        const k=(y-a[1])/(b[1]-a[1]);
+        const bx=a[0]+k*(b[0]-a[0]),bz=a[2]+k*(b[2]-a[2]);
+        if(!first){first=true;ax=bx;az=bz;continue;}
+        const dx=bx-ax,dz=bz-az;
+        const u=Math.max(0,Math.min(1,((x-ax)*dx+(z-az)*dz)/(dx*dx+dz*dz||1)));
+        return (ax+dx*u-x)**2+(az+dz*u-z)**2<radius2;
+    }
+    return false;
 }
 
+const toleratedExtent=(min,max)=>2e-7*(max-min)+8*Number.EPSILON*Math.max(1,Math.abs(min),Math.abs(max));
+
 export function triangleBlocks(t,x,z,ground,radius=.34) {
-    // Test the vertical body against wall slices rather than an entire building
-    // AABB, so angled walls, gaps and raised bridges do not become giant boxes.
-    for(const y of [ground+.32,ground+.85,ground+1.4,ground+1.67]){
-        const slice=[];
-        for(let i=0;i<3;i++){
-            const a=t[i],b=t[(i+1)%3];
-            if((a[1]<y)===(b[1]<y))continue;
-            const k=(y-a[1])/(b[1]-a[1]);
-            slice.push([a[0]+k*(b[0]-a[0]),y,a[2]+k*(b[2]-a[2])]);
-        }
-        if(slice.length===2&&distSq(slice[0],slice[1],x,z)<radius*radius)return true;
-    }
+    // The grid bins are coarser than the pedestrian. Cheaply reject triangles
+    // whose outline and height are outside the body before calculating cuts.
+    const [a,b,c]=t;
+    const minX=Math.min(a[0],b[0],c[0]),maxX=Math.max(a[0],b[0],c[0]);
+    const minZ=Math.min(a[2],b[2],c[2]),maxZ=Math.max(a[2],b[2],c[2]);
+    const r=Math.abs(radius)+Math.max(toleratedExtent(minX,maxX),toleratedExtent(minZ,maxZ));
+    if(x<minX-r||x>maxX+r||z<minZ-r||z>maxZ+r)return false;
+    // Barycentric height permits very slight edge extrapolation, so a raw
+    // Y extent could reject a genuine threshold hit at that tolerated edge.
+    const minY=Math.min(a[1],b[1],c[1]),maxY=Math.max(a[1],b[1],c[1]),yMargin=toleratedExtent(minY,maxY);
+    if(maxY+yMargin<ground+.32||minY-yMargin>ground+1.75)return false;
+    // Real slanted walls, openings and bridges still use the same cuts.
+    // Keep the segment coordinates in scalars, without temporary arrays.
+    const r2=radius*radius;
+    if(sliceBlocks(t,x,z,ground+.32,r2)||sliceBlocks(t,x,z,ground+.85,r2)||
+        sliceBlocks(t,x,z,ground+1.4,r2)||sliceBlocks(t,x,z,ground+1.67,r2))return true;
     const h=triangleHeight(t,x,z);
     return h!==null&&h>ground+.32&&h<ground+1.75;
 }

@@ -1,10 +1,10 @@
 import {Vector3} from 'three';
-import {WalkTriangles,triangleHeight,triangleBlocks,reachableHeight} from './jongnoWalkGeometry.js';
+import {WalkTriangles,hasProjectedWalkHeight,triangleHeight,triangleBlocks,reachableHeight} from './jongnoWalkGeometry.js';
 
 const groups={
     terrain:'terrain',district_terrain:'terrain',reference_surface:'terrain',
     road:'road',roads:'road',water:'water',
-    building:'solid',buildings:'solid',building_textured:'solid',textured_building:'solid',covered_buildings_fallback:'solid',
+    building:'solid',buildings:'solid',building_textured:'solid',textured_building:'solid',building_vector:'solid',covered_buildings_fallback:'solid',
 };
 const within=(bounds,x,z,r=0)=>!bounds||(x>=bounds.min[0]-r&&x<=bounds.max[0]+r&&z>=bounds.min[2]-r&&z<=bounds.max[2]+r);
 
@@ -39,14 +39,21 @@ export function createJongnoWalk(getGroup,getBoundaries=()=>null) {
             while(p.task&&budget>0){
                 const next=p.task.next();
                 if(next.done){p.task=null;break;}
-                p.index.add(...next.value);budget--;
-                if((budget&63)===0&&performance.now()>deadline)return;
+                // Ground and water can only contribute a projected height.
+                // Vertical building walls still feed the body-cut collision.
+                if(p.kind==='solid'||hasProjectedWalkHeight(next.value))p.index.add(...next.value);
+                budget--;
+                if((budget&63)===0&&performance.now()>deadline)return false;
             }
         }
+        return active.every(p=>!p.task);
     }
     function sample(kind,x,z){
         let h=null;
-        for(const p of active)if(p.kind===kind&&p.root.visible&&within(p.bounds,x,z)){
+        // Manifest bounds select nearby patches in update(). Their decoded
+        // vertices can extend a little farther, so let the existing XZ index
+        // and exact triangle test decide whether an active surface supports us.
+        for(const p of active)if(p.kind===kind&&p.root.visible){
             for(const t of p.index.near(x,z)){
                 const y=triangleHeight(t,x,z);
                 if(y!==null&&(h===null||y>h))h=y;

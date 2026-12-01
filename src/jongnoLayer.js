@@ -1,9 +1,13 @@
 import * as THREE from 'three';
 import {disposeModelResources} from './modelResources.js';
+import {bakeJongnoFacadeAsync} from './jongnoVectorFacade.js';
+import {vectorAssetURL} from './jongnoVectorAssetPath.js';
+import {isJongnoVectorByteIdentity} from './jongnoVectorBytes.js';
 
 const MANIFEST='/model/jongno-vworld/manifest.json';
-const VISIBLE_KINDS=new Set(['terrain','district_terrain','reference_surface','building','buildings','road','roads','water','building_textured','textured_building','covered_buildings_fallback']);
-const isActual=chunk=>chunk.kind==='textured_building'||chunk.kind==='building_textured';
+const VISIBLE_KINDS=new Set(['terrain','district_terrain','reference_surface','building','buildings','road','roads','water','building_textured','textured_building','covered_buildings_fallback','building_vector']);
+const isPhoto=chunk=>chunk.kind==='textured_building'||chunk.kind==='building_textured';
+const isActual=chunk=>isPhoto(chunk)||chunk.kind==='building_vector';
 const signature=chunk=>`${chunk.url}:${chunk.bytes||0}:${chunk.sha256||''}`;
 
 export function validateJongnoManifest(value) {
@@ -11,8 +15,10 @@ export function validateJongnoManifest(value) {
         throw new Error('Unsupported Jongno manifest');
     const ids=new Set();
     for(const chunk of value.chunks) {
-        if(typeof chunk.id!=='string'||ids.has(chunk.id)||typeof chunk.url!=='string'||!['/model/jongno-vworld/','/model/jongno-real/'].some(prefix=>chunk.url.startsWith(prefix))||chunk.url.includes('..'))
+        if(typeof chunk.id!=='string'||ids.has(chunk.id)||typeof chunk.url!=='string'||!['/model/jongno-vworld/','/model/jongno-real/','/model/jongno-vector/'].some(prefix=>chunk.url.startsWith(prefix))||chunk.url.includes('..'))
             throw new Error('Invalid Jongno chunk identity');
+        if(chunk.kind==='building_vector'&&(!isJongnoVectorByteIdentity(chunk)||chunk.url!==vectorAssetURL(chunk.id,chunk.sha256)))
+            throw new Error('Invalid Jongno vector tile path');
         ids.add(chunk.id);
         if(!['min','max'].every(key=>Array.isArray(chunk.bounds?.[key])&&chunk.bounds[key].length===3&&chunk.bounds[key].every(Number.isFinite))||chunk.bounds.min.some((v,i)=>v>chunk.bounds.max[i]))
             throw new Error('Invalid Jongno bounds');
@@ -51,12 +57,35 @@ function boundaryMask(rings) {
     return {texture,bounds:new THREE.Vector4(minX,minZ,maxX-minX,maxZ-minZ)};
 }
 
-export function createJongnoLayer({scene,camera,loadGltf,onReady=()=>{},loadDistance=900,unloadDistance=1200,unloadDelay=15000,
+function inspectVectorTile(root,chunk){
+    let faces=0;const features=new Set();
+    root.traverse(object=>{
+        if(!object.isMesh)return;
+        const g=object.geometry,p=g?.getAttribute('position'),colors=g?.getAttribute('color');
+        const count=g?.index?.count??p?.count;
+        const materials=Array.isArray(object.material)?object.material:[object.material];
+        if(!p||!colors||colors.count!==p.count||g.getAttribute('uv')||!Number.isSafeInteger(count)||count<3||count%3||
+            materials.some(m=>!m?.vertexColors||Object.values(m).some(value=>value?.isTexture)))
+            throw Error('Invalid untextured vector GLB');
+        if(chunk.featureCount!==undefined){
+            const attr=g.getAttribute('_batchid');
+            if(!attr||attr.count!==p.count)throw Error('Missing portable vector feature IDs');
+            for(let i=0;i<count;i++)features.add(attr.getX(g.index?g.index.getX(i):i));
+        }
+        faces+=count/3;
+    });
+    if(!faces||chunk.vectorFaces!==undefined&&chunk.vectorFaces!==faces||chunk.featureCount!==undefined&&features.size!==chunk.featureCount)throw Error('Incorrect vector triangle count');
+    return {sourceTriangles:chunk.sourceFaces??faces,outputTriangles:faces,displacedVertices:chunk.displacedVertices??0};
+}
+
+export function createJongnoLayer({scene,camera,loadGltf,onReady=()=>{},onProgress=()=>{},loadDistance=900,unloadDistance=1200,unloadDelay=15000,
     maxActualTiles=typeof navigator!=='undefined'&&navigator.deviceMemory<=4?48:typeof window!=='undefined'&&window.innerWidth<768?60:150}) {
     const group=new THREE.Group();group.name='Jongno · VWorld and measured terrain';scene.add(group);
-    const controller=new AbortController(),loaded=new Map(),pending=new Map(),inflight=new Map(),failed=new Set();
+    const controller=new AbortController(),loaded=new Map(),pending=new Map(),inflight=new Map(),failed=new Set(),vectorFailed=new Set();
     const uniforms={jongnoMask:{value:null},jongnoMaskBounds:{value:new THREE.Vector4()},jongnoMaskEnabled:{value:0},jongnoHaze:{value:scene.fog?.color||new THREE.Color(.53,.69,.78)}};
+    let bakeQueue=Promise.resolve(),ranked=[],rankIndex=0;
     let destroyed=false,active=0,manifestBusy=false,lastRefresh=-Infinity,lastPump=-Infinity,boundaryKey='',desired=new Set(),catalog=new Map(),baseIds=new Set(),now=0;
+    let coarseReadyLast=false,coarseCleanupPending=false;
     function decorate(root) {
         root.traverse(object=>{
             if(!object.isMesh)return;
@@ -84,24 +113,83 @@ export function createJongnoLayer({scene,camera,loadGltf,onReady=()=>{},loadDist
             }
         });
     }
-    const distance=chunk=>Math.hypot(...['x','y','z'].map((axis,i)=>Math.max(chunk.bounds.min[i]-camera.position[axis],0,camera.position[axis]-chunk.bounds.max[i])));
-    const priority=chunk=>(chunk.kind==='terrain'||chunk.kind==='district_terrain'?-1e12:!isActual(chunk)?-500:50)+distance(chunk);
+    function stillWanted(chunk) {
+        return !destroyed&&desired.has(chunk.id)&&catalog.has(chunk.id)&&signature(catalog.get(chunk.id))===signature(chunk);
+    }
+    function bakeTile(root,chunk) {
+        const next=bakeQueue.then(async()=>{
+            // At most one conversion enters a browser frame. Tile loading and
+            // eviction still keep the original request and residency limits.
+            if(!stillWanted(chunk))return null;
+            if(typeof requestAnimationFrame==='function')await new Promise(resolve=>requestAnimationFrame(resolve));
+            if(!stillWanted(chunk))return null;
+            return bakeJongnoFacadeAsync(root,{maxExtraTriangles:maxActualTiles<=60?1050:1800,stillNeeded:()=>stillWanted(chunk)});
+        });
+        bakeQueue=next.catch(()=>{});
+        return next;
+    }
+    function distance(chunk){
+        const {min,max}=chunk.bounds,{x,y,z}=camera.position;
+        return Math.hypot(Math.max(min[0]-x,0,x-max[0]),Math.max(min[1]-y,0,y-max[1]),Math.max(min[2]-z,0,z-max[2]));
+    }
+    function priority(chunk){
+        const d=distance(chunk);
+        if(chunk.kind==='terrain'||chunk.kind==='district_terrain')return -1e12+d;
+        if(chunk.kind==='covered_buildings_fallback')
+            return d<=250 ? d-500 : d+250;
+        return d+(isActual(chunk)?50:-500);
+    }
     function remove(id) {const item=loaded.get(id);if(item){disposeModelResources(item.root);loaded.delete(id);}}
     function syncVisibility() {
+        if(destroyed)return;
+        const coarseReady=baseIds.size>0&&[...baseIds].every(id=>loaded.get(id)?.signature===signature(catalog.get(id)));
+        const announceReady=coarseReady&&!coarseReadyLast;
+        coarseReadyLast=coarseReady;
+        if(coarseReady&&coarseCleanupPending){
+            for(const [id,item]of loaded)if(!catalog.has(id)&&!isActual(item.chunk))remove(id);
+            coarseCleanupPending=false;
+        }
+        const matches=(id,item)=>{
+            const current=catalog.get(id);
+            return Boolean(current&&item.signature===signature(current));
+        };
+        const stale=new Map(),replacing=new Set(),vector=[];
+        let actual=0;
+        for(const [id,item]of loaded)if(isActual(item.chunk)){
+            if(matches(id,item)){
+                item.root.visible=true;actual++;
+                if(item.vector)vector.push(item.vector);
+            }else stale.set(id,item);
+        }
         for(const item of loaded.values())if(item.chunk.kind==='covered_buildings_fallback'){
             const replacements=item.chunk.fallbackFor;
-            // A tile becoming unavailable restores its coarse geometry in the
-            // same update. Partly loaded coverage must never leave a city hole.
-            item.root.visible=!(replacements?.length&&replacements.every(id=>loaded.get(id)?.root.parent===group&&isActual(loaded.get(id).chunk)));
+            // A cached older mesh is never current coverage. Keep coarse visible
+            // while a same-ID revision loads or its downloaded bytes fail.
+            item.root.visible=!(replacements?.length&&replacements.every(id=>{
+                const current=loaded.get(id);
+                return current?.root.parent===group&&isActual(current.chunk)&&matches(id,current);
+            }));
+            if(stale.size&&item.root.visible)
+                for(const id of replacements??[])if(stale.has(id))replacing.add(id);
+        }
+        let displayedStale=0;
+        for(const [id,item]of stale){
+            // Some real tiles have no coarse substitute. Show only the last
+            // validated geometry as a visual fallback, never as current data.
+            item.root.visible=!replacing.has(id);
+            if(item.root.visible&&item.vector)displayedStale++;
         }
         group.userData.loadedChunks=loaded.size;
-        group.userData.loadedActualTiles=[...loaded.values()].filter(item=>isActual(item.chunk)).length;
+        group.userData.loadedActualTiles=actual;
+        group.userData.loadedVectorTiles=vector.length;
+        group.userData.displayedStaleVectorTiles=displayedStale;
+        group.userData.vectorSourceFaces=vector.reduce((n,row)=>n+row.sourceTriangles,0);
+        group.userData.vectorOutputFaces=vector.reduce((n,row)=>n+row.outputTriangles,0);
+        group.userData.vectorDisplacedVertices=vector.reduce((n,row)=>n+row.displacedVertices,0);
+        group.userData.vectorFailedTiles=vectorFailed.size;
         group.userData.expectedChunks=desired.size;
-        const coarseReady=baseIds.size>0&&[...baseIds].every(id=>loaded.get(id)?.signature===signature(catalog.get(id)));
-        if(coarseReady){
-            for(const [id,item]of loaded)if(!catalog.has(id)&&!isActual(item.chunk))remove(id);
-            onReady();
-        }
+        onProgress(group.userData);
+        if(announceReady&&!destroyed)onReady();
     }
     function select() {
         if(destroyed)return;
@@ -119,20 +207,38 @@ export function createJongnoLayer({scene,camera,loadGltf,onReady=()=>{},loadDist
         for(const [id,item]of loaded)if(isActual(item.chunk)&&!desired.has(id))remove(id);
         for(const id of pending.keys())if(!desired.has(id))pending.delete(id);
         for(const id of desired){const chunk=catalog.get(id);if(!inflight.has(id)&&!failed.has(id)&&loaded.get(id)?.signature!==signature(chunk))pending.set(id,chunk);}
+        // Score once at this camera selection, not for every comparison of
+        // every dispatch. The map remains the source of truth for eviction.
+        ranked=[...pending.values()].map(chunk=>({chunk,score:priority(chunk)})).sort((a,b)=>a.score-b.score);
+        rankIndex=0;
         syncVisibility();
     }
     function pump() {
         if(destroyed)return;
-        while(active<6&&pending.size) {
-            const chunk=[...pending.values()].sort((a,b)=>priority(a)-priority(b))[0];pending.delete(chunk.id);active++;
+        while(active<6&&rankIndex<ranked.length) {
+            const {chunk}=ranked[rankIndex++];
+            if(pending.get(chunk.id)!==chunk)continue;
+            pending.delete(chunk.id);active++;
             inflight.set(chunk.id,chunk);
-            loadGltf(chunk.url,{signal:controller.signal}).then(gltf=>{
-                if(destroyed||!desired.has(chunk.id)||!catalog.has(chunk.id)||signature(catalog.get(chunk.id))!==signature(chunk)){disposeModelResources(gltf.scene);return;}
+            const expectedVector=chunk.kind==='building_vector'?{bytes:chunk.bytes,sha256:chunk.sha256}:undefined;
+            loadGltf(chunk.url,{signal:controller.signal,expectedVector}).then(async gltf=>{
+                const root=gltf.scene;
+                if(!stillWanted(chunk)){disposeModelResources(root);return;}
+                let vector=null;
+                if(isActual(chunk)){
+                    try{vector=isPhoto(chunk)?await bakeTile(root,chunk):inspectVectorTile(root,chunk);}
+                    catch(error){disposeModelResources(root);throw error;}
+                    if(!vector||!stillWanted(chunk)){disposeModelResources(root);return;}
+                }
                 decorate(gltf.scene);gltf.scene.userData.jongnoKind=chunk.kind;gltf.scene.userData.jongnoBounds=chunk.bounds;group.add(gltf.scene);
                 const old=loaded.get(chunk.id);if(old){old.root.removeFromParent();disposeModelResources(old.root);}
-                loaded.set(chunk.id,{root:gltf.scene,signature:signature(chunk),chunk,lastNeeded:now});
-                syncVisibility();
-            }).catch(error=>{if(error.name!=='AbortError'){failed.add(chunk.id);group.userData.partial=true;}})
+                loaded.set(chunk.id,{root:gltf.scene,signature:signature(chunk),chunk,vector,lastNeeded:now});
+                // The settlement path below publishes the committed result once.
+            }).catch(error=>{
+                if(error.name!=='AbortError'&&stillWanted(chunk)){
+                    failed.add(chunk.id);if(isActual(chunk))vectorFailed.add(chunk.id);group.userData.partial=true;
+                }
+            })
                 .finally(()=>{active--;inflight.delete(chunk.id);pump();syncVisibility();});
         }
     }
@@ -152,13 +258,14 @@ export function createJongnoLayer({scene,camera,loadGltf,onReady=()=>{},loadDist
                 uniforms.jongnoMaskEnabled.value=mask?1:0;boundaryKey=nextBoundaryKey;
             }
             catalog=new Map(manifest.chunks.filter(chunk=>!chunk.hidden&&VISIBLE_KINDS.has(chunk.kind)).map(chunk=>[chunk.id,chunk]));
-            failed.clear();group.userData.partial=false;
+            coarseCleanupPending=true;
+            failed.clear();vectorFailed.clear();group.userData.partial=false;
             select();pump();
         } catch(error) {if(error.name!=='AbortError')group.userData.partial=true;}
         finally {manifestBusy=false;}
     }
     return {group,
         update(time){now=time;if(time-lastRefresh>60000){lastRefresh=time;void refresh();}if(time-lastPump>500){lastPump=time;select();pump();}},
-        dispose(){destroyed=true;controller.abort();pending.clear();for(const item of loaded.values())disposeModelResources(item.root);loaded.clear();uniforms.jongnoMask.value?.dispose();group.removeFromParent();}
+        dispose(){destroyed=true;controller.abort();pending.clear();ranked=[];for(const item of loaded.values())disposeModelResources(item.root);loaded.clear();uniforms.jongnoMask.value?.dispose();group.removeFromParent();}
     };
 }
