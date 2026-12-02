@@ -60,18 +60,10 @@ export function lightingForSun(elevation, cloudAmount = 0) {
     const cloud = Math.max(0, Math.min(1, cloudAmount));
     return {
         daylight,
-        ambient: 0.82 + 0.58 * daylight,
+        ambient: 0.67 + 0.73 * daylight,
         sun: Math.max(0, Math.sin(elevation)) * 2.3 * (1 - 0.55 * cloud),
-        fill: 0.56 + 0.16 * daylight,
+        fill: 0.44 + 0.28 * daylight,
         facade: (1 - daylight) * 420,
         basemap: 0.5 + 0.5 * daylight,
     };
-}
-
-
-// Preview uses noon/22:00 on today's Seoul calendar date; auto always uses the real clock.
-export function skyPreviewDate(now, mode = 'auto') {
-    if (mode !== 'day' && mode !== 'night') return new Date(now.getTime());
-    const local = new Date(now.getTime() + 9 * 3600000);
-    return new Date(Date.UTC(local.getUTCFullYear(),local.getUTCMonth(),local.getUTCDate(),mode==='day'?3:13));
 }

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": "20261125-public-axis-v5-gwanghwamun",
+  "revision": "20261104-connected-trees-shared-v1",
   "focusBounds": {
     "min": [
       -78,
@@ -14,9 +14,9 @@
     ]
   },
   "core": {
-    "url": "/model/stream/20261105-unified-core.glb",
-    "bytes": 16771192,
-    "objects": 135,
+    "url": "/model/stream/20261103-core.glb",
+    "bytes": 8668108,
+    "objects": 101,
     "bounds": {
       "min": [
         -210,
@@ -28,8 +28,7 @@
         98,
         260
       ]
-    },
-    "sha256": "884b348da0ecd02d362c127e78264f3c7f5c8a33a4ec5c7aecbd859488146dc5"
+    }
   },
   "chunks": [
     {
@@ -74,8 +73,7 @@
       "loadDistance": 45,
       "unloadDistance": 100,
       "shadowDistance": 40,
-      "maxViewDistance": 140,
-      "renderDistance": 70
+      "maxViewDistance": 140
     },
     {
       "id": "campus-planting-center-front",
@@ -94,10 +92,10 @@
           37.74823
         ]
       },
-      "loadDistance": 140,
-      "unloadDistance": 220,
+      "loadDistance": 50,
+      "unloadDistance": 90,
       "shadowDistance": 55,
-      "maxViewDistance": 350
+      "maxViewDistance": 125
     },
     {
       "id": "campus-planting-center-rear",
@@ -138,10 +136,10 @@
           37.60402
         ]
       },
-      "loadDistance": 140,
-      "unloadDistance": 220,
+      "loadDistance": 50,
+      "unloadDistance": 90,
       "shadowDistance": 55,
-      "maxViewDistance": 350
+      "maxViewDistance": 125
     },
     {
       "id": "campus-planting-north-rear",
@@ -182,10 +180,10 @@
           38.39803
         ]
       },
-      "loadDistance": 140,
-      "unloadDistance": 220,
+      "loadDistance": 50,
+      "unloadDistance": 90,
       "shadowDistance": 55,
-      "maxViewDistance": 350
+      "maxViewDistance": 125
     },
     {
       "id": "campus-planting-south-rear",
@@ -229,8 +227,7 @@
       "loadDistance": 100,
       "unloadDistance": 155,
       "shadowDistance": 55,
-      "maxViewDistance": 330,
-      "renderDistance": 125
+      "maxViewDistance": 330
     },
     {
       "id": "east-kt-detail",
@@ -252,8 +249,7 @@
       "loadDistance": 100,
       "unloadDistance": 155,
       "shadowDistance": 55,
-      "maxViewDistance": 330,
-      "renderDistance": 125
+      "maxViewDistance": 330
     },
     {
       "id": "east-kyobo-detail",
@@ -275,8 +271,7 @@
       "loadDistance": 100,
       "unloadDistance": 155,
       "shadowDistance": 55,
-      "maxViewDistance": 330,
-      "renderDistance": 125
+      "maxViewDistance": 330
     },
     {
       "id": "east-museum-detail",
@@ -298,14 +293,13 @@
       "loadDistance": 100,
       "unloadDistance": 155,
       "shadowDistance": 55,
-      "maxViewDistance": 330,
-      "renderDistance": 125
+      "maxViewDistance": 330
     },
     {
       "id": "front-terrace-detail",
-      "url": "/model/stream/20261105-front-terrace-detail.glb",
-      "bytes": 1639184,
-      "objects": 71,
+      "url": "/model/stream/20261103-front-terrace-detail.glb",
+      "bytes": 1639312,
+      "objects": 77,
       "bounds": {
         "min": [
           -76.008,
@@ -325,26 +319,25 @@
     },
     {
       "id": "gratitude-garden",
-      "url": "/model/public-axis-20261125/gratitude-plaza.glb",
-      "bytes": 566948,
-      "objects": 262,
+      "url": "/model/stream/20261103-gratitude-garden.glb",
+      "bytes": 154044,
+      "objects": 114,
       "bounds": {
         "min": [
-          55.0,
+          62.55,
           -3.42,
-          49.3
+          56.92
         ],
         "max": [
           158.5,
-          6.251,
+          6.27,
           117.3
         ]
       },
       "loadDistance": 100,
       "unloadDistance": 155,
       "shadowDistance": 55,
-      "maxViewDistance": 330,
-      "sha256": "5b66affa6d78794204418e175a625dc550c22b73058bcec26df9697a302f3b56"
+      "maxViewDistance": 330
     },
     {
       "id": "plaza-water-detail",
@@ -608,59 +601,7 @@
       "loadDistance": 45,
       "unloadDistance": 100,
       "shadowDistance": 40,
-      "maxViewDistance": 140,
-      "renderDistance": 70
-    },
-    {
-      "id": "gwanghwamun-north-axis",
-      "url": "/model/public-axis-20261125/gwanghwamun-pavilion.glb",
-      "bytes": 1304780,
-      "objects": 61,
-      "bounds": {
-        "min": [
-          239.0,
-          -0.28,
-          18.957
-        ],
-        "max": [
-          438.0,
-          20.0551,
-          145.0
-        ]
-      },
-      "sha256": "f5a71837b17d11c317bc665474de0fc05bda6e6a7a058d878b42186fb4f61d16",
-      "loadDistance": 135,
-      "unloadDistance": 225,
-      "shadowDistance": 85,
-      "maxViewDistance": 420
+      "maxViewDistance": 140
     }
-  ],
-  "sTheatrePatch": {
-    "url": "/model/public-axis-20261125/theatre-field.glb",
-    "bytes": 321252,
-    "objects": 14,
-    "bounds": {
-      "min": [
-        -210.0,
-        -3.38,
-        -168.0
-      ],
-      "max": [
-        240.0,
-        6.02,
-        260.0
-      ]
-    },
-    "sha256": "1007a1b21d6397ae0057b56be8cdd8bf7ad9175a83256e0306cf73cc46e706db",
-    "hideFromCore": [
-      "ground",
-      "Surroundings - continuous plaza foundation",
-      "Pavilion - dark metal grid",
-      "Pavilion - low stone plinth",
-      "Pavilion - SEJONG S THEATER letters",
-      "Pavilion - tinted glazing",
-      "Pavilion - unlit garden uplights",
-      "Pavilion - upper band and suggested entry"
-    ]
-  }
+  ]
 }
