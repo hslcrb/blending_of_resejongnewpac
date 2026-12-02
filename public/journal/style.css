@@ -47,3 +47,9 @@ kbd { display: inline-block; background: #e5ebd8; border: 1px solid var(--line);
     .edition { display: none; } article > section { padding-block: 30px; }
     .footer { margin-top: 4px; }
 }
+article ul, article ol { margin: 1em 0 1.15em; padding-inline-start: 1.35em; max-width: 68ch; color: var(--quiet); line-height: 1.7; }
+article li + li { margin-top: .35em; }
+article a { color: #355715; font-weight: 700; }
+article code { font-size: .9em; color: #2f4322; background: #e8eddc; padding: .1em .3em; border-radius: .2em; overflow-wrap: anywhere; }
+article img { max-width: 100%; height: auto; }
+article pre { overflow: auto; background: #e8eddc; padding: 1em; }

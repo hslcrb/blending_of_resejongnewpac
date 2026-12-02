@@ -19,7 +19,7 @@ test('the reference ribbon starts exactly at its base pose, and moves continuous
 test('the landing uses one journal link and journal remains a standalone static entry', async () => {
     const [main, journal, font] = await Promise.all([
         readFile(new URL('../src/main.jsx', import.meta.url), 'utf8'),
-        readFile(new URL('../public/journal/index.html', import.meta.url), 'utf8'),
+        readFile(new URL('../journal/index.html', import.meta.url), 'utf8'),
         readFile(new URL('../public/fonts/wanted-sans.css', import.meta.url), 'utf8'),
     ]);
     assert.doesNotMatch(main, /theatre=1|TheatreExperience|api\/weather|intro-copy|experience-controls/);
