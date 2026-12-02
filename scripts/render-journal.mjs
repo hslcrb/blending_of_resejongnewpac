@@ -32,14 +32,13 @@ export function renderJournal(template, source) {
             html: md.renderer.render(tokens.slice(start + 3, headings[i + 1]), md.options, {}),
         };
     });
-    const coverTitle = escape(title).replace(/ (개발기)$/, '<br><em>$1</em>');
     const fragment = {
         DATE: '<time datetime="' + date + '">' + date.replaceAll('-', '.') + '</time>',
         REVISION: createHash('sha256').update(source).digest('hex'),
-        TITLE: coverTitle,
+        TITLE: escape(title),
         LEDE: md.renderer.renderInline(tokens[4].children, md.options, {}),
         TOC: chapters.map(x => '<a href="#' + escape(x.id) + '">' + x.index + ' &nbsp; ' + escape(x.heading) + '</a>').join('\n'),
-        ARTICLE: chapters.map(x => '<section id="' + escape(x.id) + '"><span class="kicker">' + x.index + ' / FIELD NOTE</span><h2>' + x.headingHtml + '</h2>\n' + x.html + '</section>').join('\n'),
+        ARTICLE: chapters.map(x => '<section id="' + escape(x.id) + '"><h2>' + x.headingHtml + '</h2>\n' + x.html + '</section>').join('\n'),
     };
     for (const [key, content] of Object.entries(fragment)) {
         const mark = '<!-- JOURNAL_' + key + ' -->';

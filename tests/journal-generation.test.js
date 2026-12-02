@@ -25,6 +25,6 @@ test('journal publication escapes raw HTML and refuses an unstructured source', 
     const page = renderJournal(template, base + '## 안전한 기록\n\n<span>raw HTML</span>\n\n[일반 링크](https://example.org/)\n');
     assert.match(page, /&lt;span&gt;raw HTML&lt;\/span&gt;/);
     assert.match(page, /href="https:\/\/example\.org\//);
-    assert.doesNotMatch(page, /<span>raw HTML<\/span>|<script/i);
+    assert.doesNotMatch(page, /<span>raw HTML<\/span>/i);
     assert.throws(() => renderJournal(template, '# no date'));
 });

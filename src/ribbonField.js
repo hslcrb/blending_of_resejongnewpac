@@ -1,5 +1,3 @@
-import * as THREE from 'three';
-
 export const RIBBON = Object.freeze({
     angle: 135, motionAmount: 0.14, wave: 12, waveClock: 20.75,
     grain: 0.16, vignette: 0.208,
@@ -21,25 +19,14 @@ const transitions = RIBBON.edges.map(([a, b], i) =>
     `color = mix(color, ${rgb(RIBBON.palette[i + 1])}, smoothstep(${a}, ${b}, stripe));`
 ).join('\n');
 
-export function createRibbonField() {
-    const scene = new THREE.Scene();
-    const camera = new THREE.Camera();
-    const geometry = new THREE.PlaneGeometry(2, 2);
-    const uniforms = {
-        uSize: { value: new THREE.Vector2(1, 1) },
-        uAngle: { value: THREE.MathUtils.degToRad(RIBBON.angle) },
-        uClock: { value: RIBBON.waveClock },
-    };
-    const material = new THREE.ShaderMaterial({
-        uniforms, depthTest: false, depthWrite: false, toneMapped: false,
-        vertexShader: `
-            varying vec2 vUv;
-            void main() {
-                vUv = uv;
-                gl_Position = vec4(position.xy, 0.0, 1.0);
-            }
-        `,
-        fragmentShader: `
+const vertexSource = `
+attribute vec2 position;
+varying vec2 vUv;
+void main() { vUv = position * 0.5 + 0.5; gl_Position = vec4(position, 0.0, 1.0); }
+`;
+const fragmentSource = `
+precision highp float;
+
             uniform vec2 uSize;
             uniform float uAngle;
             uniform float uClock;
@@ -69,20 +56,96 @@ export function createRibbonField() {
                     1.0 - 2.0 * (1.0 - color) * (1.0 - grain), step(0.5, color));
                 gl_FragColor = vec4(mix(color, overlay, ${RIBBON.grain}), 1.0);
             }
-        `,
-    });
-    const quad = new THREE.Mesh(geometry, material);
-    quad.frustumCulled = false;
-    scene.add(quad);
 
-    return {
-        resize(width, height) { uniforms.uSize.value.set(width, height); },
-        render(renderer, seconds) {
-            const { angle, clock } = ribbonPose(seconds);
-            uniforms.uAngle.value = THREE.MathUtils.degToRad(angle);
-            uniforms.uClock.value = clock;
-            renderer.render(scene, camera);
-        },
-        dispose() { geometry.dispose(); material.dispose(); },
+`;
+
+export function mountRibbon(canvas) {
+    const gl = canvas.getContext('webgl', { alpha: false, depth: false, antialias: false });
+    if (!gl) return;
+    const compile = (type, source) => {
+        const shader = gl.createShader(type);
+        if (!shader) return null;
+        gl.shaderSource(shader, source);
+        gl.compileShader(shader);
+        if (gl.getShaderParameter(shader, gl.COMPILE_STATUS)) return shader;
+        gl.deleteShader(shader);
+        return null;
     };
+    const vertex = compile(gl.VERTEX_SHADER, vertexSource);
+    const fragment = compile(gl.FRAGMENT_SHADER, fragmentSource);
+    const program = gl.createProgram();
+    if (!vertex || !fragment || !program) {
+        if (vertex) gl.deleteShader(vertex);
+        if (fragment) gl.deleteShader(fragment);
+        if (program) gl.deleteProgram(program);
+        return;
+    }
+    gl.attachShader(program, vertex);
+    gl.attachShader(program, fragment);
+    gl.linkProgram(program);
+    gl.deleteShader(vertex);
+    gl.deleteShader(fragment);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+        gl.deleteProgram(program);
+        return;
+    }
+    const buffer = gl.createBuffer();
+    if (!buffer) { gl.deleteProgram(program); return; }
+    gl.useProgram(program);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1,3,-1,-1,3]), gl.STATIC_DRAW);
+    const pos = gl.getAttribLocation(program, 'position');
+    gl.enableVertexAttribArray(pos);
+    gl.vertexAttribPointer(pos, 2, gl.FLOAT, false, 0, 0);
+    const size = gl.getUniformLocation(program, 'uSize');
+    const angle = gl.getUniformLocation(program, 'uAngle');
+    const clock = gl.getUniformLocation(program, 'uClock');
+    const motion = matchMedia('(prefers-reduced-motion: reduce)');
+    let frame = 0, last = null, elapsed = 0, stopped = false;
+    function draw(time) {
+        frame = 0;
+        if (stopped || document.hidden) return;
+        if (last !== null) elapsed += (time - last) / 1000;
+        last = time;
+        const pose = ribbonPose(motion.matches ? 0 : elapsed);
+        const width = Math.max(1, canvas.clientWidth), height = Math.max(1, canvas.clientHeight);
+        if (canvas.width !== width || canvas.height !== height) {
+            canvas.width = width;
+            canvas.height = height;
+            gl.viewport(0, 0, width, height);
+            gl.uniform2f(size, width, height);
+        } else if (!canvas.dataset.ready) {
+            gl.viewport(0, 0, width, height);
+            gl.uniform2f(size, width, height);
+        }
+        gl.uniform1f(angle, pose.angle * Math.PI / 180);
+        gl.uniform1f(clock, pose.clock);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        canvas.dataset.ready = 'true';
+        if (!motion.matches) frame = requestAnimationFrame(draw);
+    }
+    function restart() {
+        cancelAnimationFrame(frame);
+        last = null;
+        if (!stopped && !document.hidden) frame = requestAnimationFrame(draw);
+    }
+    function dispose() {
+        stopped = true;
+        cancelAnimationFrame(frame);
+        delete canvas.dataset.ready;
+        gl.deleteBuffer(buffer);
+        gl.deleteProgram(program);
+        document.removeEventListener('visibilitychange', restart);
+        motion.removeEventListener('change', restart);
+        window.removeEventListener('resize', restart);
+        window.removeEventListener('pagehide', onHide);
+        canvas.removeEventListener('webglcontextlost', dispose);
+    }
+    function onHide(event) { if (!event.persisted) dispose(); }
+    document.addEventListener('visibilitychange', restart);
+    motion.addEventListener('change', restart);
+    window.addEventListener('resize', restart, { passive: true });
+    window.addEventListener('pagehide', onHide);
+    canvas.addEventListener('webglcontextlost', dispose, { once: true });
+    restart();
 }

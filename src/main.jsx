@@ -11,11 +11,10 @@ import { surroundingsGroundHeight } from './surroundingsGround.js';
 import { surroundingsView } from './surroundingsViews.js';
 import { disposeModelResources, shouldCastModelShadow } from './modelResources.js';
 import { createSlowFrameDetector } from './framePerformance.js';
-import { seoulSolarPosition, sunDirection, lightingForSun } from './skyState.js';
-import { createCampusNightLights } from './skyVisual.js';
+import { seoulSolarPosition, sunDirection, moonPosition, lightingForSun } from './skyState.js';
+import { createSkyMaterial, createCampusNightLights } from './skyVisual.js';
 import { createEmbedBridge } from './embedBridge.js';
 import { CAMPUS_MODELS, CAMPUS_FOCUS } from './campusSceneAssets.js';
-import { createRibbonField } from './ribbonField.js';
 import './style.css';
 
 // GLB의 광장, 정문과 로비에 맞춘 보행 범위입니다. / Walkable plaza, entrance and lobby from the GLB.
@@ -112,10 +111,13 @@ function BuildingViewer({ mode, view, onShortcut, onStatusChange }) {
         controls.mouseButtons.RIGHT = THREE.MOUSE.PAN;
         controls.touches.TWO = THREE.TOUCH.DOLLY_PAN;
 
-        const ribbon = createRibbonField();
-        const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
-        renderer.autoClear = false;
-        let ribbonTime = 0;
+        // 절차적 하늘을 시점 중심에 두어 회전과 이동에 공간감을 더합니다. / Camera-centered sky with soft procedural clouds.
+        const sky = new THREE.Mesh(
+            new THREE.SphereGeometry(500, 32, 20),
+            createSkyMaterial(),
+        );
+        sky.frustumCulled = false; sky.renderOrder = -10;
+        scene.add(sky);
         const ambient = new THREE.HemisphereLight(0xffffff, 0xb3c2bd, 1.3);
         scene.add(ambient);
         const sun = new THREE.DirectionalLight(0xfff7e9, 1.8);
@@ -132,12 +134,20 @@ function BuildingViewer({ mode, view, onShortcut, onStatusChange }) {
         const areaNow = 'local';
         const solarVector = new THREE.Vector3(0, 1, 0);
         let nightLights = null;
-        // Preserve time-based architectural lighting without the opaque procedural sky.
+        // The sky panorama and architectural lighting both follow Seoul time.
         const refreshLighting = () => {
-            const solar = seoulSolarPosition(new Date());
+            const now = new Date();
+            const solar = seoulSolarPosition(now);
+            const moon = moonPosition(now, areaNow);
             const direction = sunDirection(solar, areaNow);
             const lighting = lightingForSun(solar.elevation, 0);
             solarVector.set(direction.x, direction.y, direction.z);
+            sky.material.uniforms.sunDir.value.copy(solarVector);
+            sky.material.uniforms.moonDir.value.set(moon.direction.x, moon.direction.y, moon.direction.z);
+            sky.material.uniforms.moonIllumination.value = moon.illumination;
+            sky.material.uniforms.starRotation.value = (now.getTime() / 86164090 * Math.PI * 2) % (Math.PI * 2);
+            sky.material.uniforms.daylight.value = lighting.daylight;
+            sky.material.uniforms.cloudAmount.value = 0.15;
             ambient.intensity = lighting.ambient;
             sun.intensity = lighting.sun;
             fill.intensity = lighting.fill;
@@ -180,7 +190,6 @@ function BuildingViewer({ mode, view, onShortcut, onStatusChange }) {
             const width = container.clientWidth;
             const height = container.clientHeight;
             if (!width || !height) return;
-            ribbon.resize(width, height);
             camera.aspect = width / height;
             camera.updateProjectionMatrix();
             renderer.setSize(width, height);
@@ -501,7 +510,6 @@ function BuildingViewer({ mode, view, onShortcut, onStatusChange }) {
         if (visibilityObserver) visibilityObserver.observe(container);
         else { viewerVisible = true; bootModels(); }
 
-        let ribbonStarted = false;
         const animate = (time) => {
             const dt = lastTime ? Math.min((time - lastTime) / 1000, 0.2) : 0;
             lastTime = time;
@@ -517,15 +525,6 @@ function BuildingViewer({ mode, view, onShortcut, onStatusChange }) {
                 renderer.setPixelRatio(pixelRatio);
                 renderer.setSize(container.clientWidth, container.clientHeight);
             }
-            if (ribbonStarted && !reducedMotion.matches) ribbonTime += dt;
-            ribbonStarted = true;
-            renderer.clear();
-            ribbon.render(renderer, reducedMotion.matches ? 0 : ribbonTime);
-            if (!modelReady) {
-                frameId = requestAnimationFrame(animate);
-                return;
-            }
-            renderer.clearDepth();
             if (modeNow === 'walk') {
                 const turn = (held.has('arrowleft') ? 1 : 0) - (held.has('arrowright') ? 1 : 0);
                 yaw += turn * dt * 1.55;
@@ -550,6 +549,7 @@ function BuildingViewer({ mode, view, onShortcut, onStatusChange }) {
             } else {
                 controls.update();
             }
+            sky.position.copy(camera.position);
             renderer.render(scene, camera);
             frameId = requestAnimationFrame(animate);
         };
@@ -563,7 +563,8 @@ function BuildingViewer({ mode, view, onShortcut, onStatusChange }) {
             observer.disconnect();
             visibilityObserver?.disconnect();
             controls.dispose();
-            ribbon.dispose();
+            sky.geometry.dispose();
+            sky.material.dispose();
             renderer.domElement.removeEventListener('pointerdown', pointerDown);
             renderer.domElement.removeEventListener('pointermove', pointerMove);
             renderer.domElement.removeEventListener('pointerup', pointerEnd);

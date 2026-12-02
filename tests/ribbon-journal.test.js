@@ -24,8 +24,12 @@ test('the landing uses one journal link and journal remains a standalone static 
     ]);
     assert.doesNotMatch(main, /theatre=1|TheatreExperience|api\/weather|intro-copy|experience-controls/);
     assert.match(main, /className="journal-link" href="\/journal\/"/);
-    assert.match(main, /reducedMotion\.matches \? 0 : ribbonTime/);
-    assert.doesNotMatch(journal, /<script|\/src\/main|\bthree\b/i);
+    assert.match(main, /createSkyMaterial\(\)/);
+    assert.match(main, /sky\.position\.copy\(camera\.position\)/);
+    assert.doesNotMatch(main, /ribbonField|journalRibbon/);
+    assert.doesNotMatch(journal, /\/src\/main|\bthree\b/i);
+    assert.match(journal, /journalRibbon\.js/);
+    assert.match(journal, /<canvas class="journal-backdrop"/);
     assert.match(journal, /href="\/fonts\/wanted-sans.css"/);
     assert.match(journal, /href="\/"/);
     assert.match(font, /\/fonts\/WantedSansVariable\.woff2/);

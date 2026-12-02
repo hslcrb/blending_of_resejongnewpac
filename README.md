@@ -1,6 +1,6 @@
 # 세종문화회관 건축 둘러보기
 
-운영 화면은 [모형과 리본 배경](https://live.renewsejongpac.rhee.life/), 작업 기록은 [개발 저널](https://live.renewsejongpac.rhee.life/journal/)에서 볼 수 있습니다. [개발기 Markdown 원본](docs/20261202-ribbon-journal.md). 해당 Markdown의 제목, 목차와 본문을 빌드에서 정적 저널로 생성합니다. 생산 출력에는 현재 캠퍼스 GLB와 해당 공유 파일만 포함하고 이전 지도와 모델은 Git에 보존합니다.
+운영 화면은 [모형과 하늘 파노라마](https://live.renewsejongpac.rhee.life/), 작업 기록은 [개발 저널](https://live.renewsejongpac.rhee.life/journal/)에서 볼 수 있습니다. [개발기 Markdown 원본](docs/20261202-ribbon-journal.md). 해당 Markdown의 제목, 목차와 본문을 빌드에서 정적 저널로 생성합니다. 생산 출력에는 현재 캠퍼스 GLB와 해당 공유 파일만 포함하고 이전 지도와 모델은 Git에 보존합니다.
 
 제공된 사진과 대극장 종단면 도면을 바탕으로 Blender에서 제작한 세종문화회관 외관 모델과 React 3D 뷰어입니다. 종단면의 전면·후면 기준선 간 거리 112.5m와 객석·무대 지붕 높이를 매스 배치에 참고했습니다. 정면 전체 폭과 도면에 나타나지 않은 세부는 사진의 비례에 따른 추정이며, 부조와 가려진 부분은 해석을 포함합니다. 정밀 실측 모델은 아닙니다.
 
