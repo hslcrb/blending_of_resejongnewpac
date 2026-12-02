@@ -11,10 +11,11 @@ import { surroundingsGroundHeight } from './surroundingsGround.js';
 import { surroundingsView } from './surroundingsViews.js';
 import { disposeModelResources, shouldCastModelShadow } from './modelResources.js';
 import { createSlowFrameDetector } from './framePerformance.js';
-import { seoulSolarPosition, sunDirection, cloudFractionFromMetar, moonPosition, lightingForSun } from './skyState.js';
-import { createSkyMaterial, createCampusNightLights } from './skyVisual.js';
+import { seoulSolarPosition, sunDirection, lightingForSun } from './skyState.js';
+import { createCampusNightLights } from './skyVisual.js';
 import { createEmbedBridge } from './embedBridge.js';
 import { CAMPUS_MODELS, CAMPUS_FOCUS } from './campusSceneAssets.js';
+import { createRibbonField } from './ribbonField.js';
 import './style.css';
 
 // GLB의 광장, 정문과 로비에 맞춘 보행 범위입니다. / Walkable plaza, entrance and lobby from the GLB.
@@ -78,7 +79,7 @@ function MoveButton({ direction, label, symbol, setHeld }) {
     );
 }
 
-function BuildingViewer({ mode, view, viewerRef, onStatusChange, onWeatherChange }) {
+function BuildingViewer({ mode, view, onShortcut, onStatusChange }) {
     const containerRef = useRef(null);
     const sceneRef = useRef(null);
 
@@ -111,13 +112,10 @@ function BuildingViewer({ mode, view, viewerRef, onStatusChange, onWeatherChange
         controls.mouseButtons.RIGHT = THREE.MOUSE.PAN;
         controls.touches.TWO = THREE.TOUCH.DOLLY_PAN;
 
-        // 절차적 하늘을 시점 중심에 두어 회전과 이동에 공간감을 더합니다. / Camera-centered sky with soft procedural clouds.
-        const sky = new THREE.Mesh(
-            new THREE.SphereGeometry(500, 32, 20),
-            createSkyMaterial(),
-        );
-        sky.frustumCulled = false; sky.renderOrder = -10;
-        scene.add(sky);
+        const ribbon = createRibbonField();
+        const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+        renderer.autoClear = false;
+        let ribbonTime = 0;
         const ambient = new THREE.HemisphereLight(0xffffff, 0xb3c2bd, 1.3);
         scene.add(ambient);
         const sun = new THREE.DirectionalLight(0xfff7e9, 1.8);
@@ -132,25 +130,14 @@ function BuildingViewer({ mode, view, viewerRef, onStatusChange, onWeatherChange
 
         let disposed = false;
         const areaNow = 'local';
-        const skyAbort = new AbortController();
         const solarVector = new THREE.Vector3(0, 1, 0);
-        let observedCloud = null, weatherSequence = 0, nightLights = null;
-        // [서울 시각과 관측 하늘 / Seoul time and observed sky]
-        // 현장과 다른 김포공항 관측임을 화면에 밝히고, 실패 시 임의 구름으로 대체합니다.
-        // Identify the nearby airport observation and fall back visibly when it is unavailable.
-        const refreshSky = () => {
-            const now = new Date();
-            const solar = seoulSolarPosition(now);
+        let nightLights = null;
+        // Preserve time-based architectural lighting without the opaque procedural sky.
+        const refreshLighting = () => {
+            const solar = seoulSolarPosition(new Date());
             const direction = sunDirection(solar, areaNow);
-            const moon = moonPosition(now, areaNow);
-            const lighting = lightingForSun(solar.elevation, observedCloud ?? 0);
+            const lighting = lightingForSun(solar.elevation, 0);
             solarVector.set(direction.x, direction.y, direction.z);
-            sky.material.uniforms.sunDir.value.copy(solarVector);
-            sky.material.uniforms.moonDir.value.set(moon.direction.x, moon.direction.y, moon.direction.z);
-            sky.material.uniforms.moonIllumination.value = moon.illumination;
-            sky.material.uniforms.starRotation.value = (now.getTime() / 86164090 * Math.PI * 2) % (Math.PI * 2);
-            sky.material.uniforms.daylight.value = lighting.daylight;
-            sky.material.uniforms.cloudAmount.value = observedCloud ?? 0.15;
             ambient.intensity = lighting.ambient;
             sun.intensity = lighting.sun;
             fill.intensity = lighting.fill;
@@ -158,35 +145,14 @@ function BuildingViewer({ mode, view, viewerRef, onStatusChange, onWeatherChange
             sun.position.copy(sun.target.position).addScaledVector(solarVector, 140);
             renderer.shadowMap.needsUpdate = true;
         };
-        const refreshWeather = async () => {
-            const serial = ++weatherSequence;
-            try {
-                const response = await fetch('/api/weather', { signal: skyAbort.signal });
-                if (!response.ok) throw new Error('weather unavailable');
-                const report = await response.json();
-                const amount = cloudFractionFromMetar(report);
-                if (amount === null || !Number.isFinite(Date.parse(report.observedAt))) throw new Error('unknown clouds');
-                if (disposed || serial !== weatherSequence) return;
-                observedCloud = amount;
-                onWeatherChange({ observedAt: report.observedAt, temperature: report.temperature });
-            } catch {
-                if (disposed || serial !== weatherSequence) return;
-                observedCloud = null;
-                onWeatherChange(null);
-            }
-            refreshSky();
-        };
-        refreshSky();
-        void refreshWeather();
-        const skyTimer = window.setInterval(refreshSky, 60000);
-        const weatherTimer = window.setInterval(refreshWeather, 600000);
+        const lightingTimer = window.setInterval(refreshLighting, 60000);
         let frameId;
         let model;
         const detail = new THREE.Group();
         scene.add(detail);
         nightLights = createCampusNightLights();
         detail.add(nightLights.group);
-        refreshSky();
+        refreshLighting();
         const campusAssets = [];
         let viewerVisible = false;
         let startedLoading = false;
@@ -214,6 +180,7 @@ function BuildingViewer({ mode, view, viewerRef, onStatusChange, onWeatherChange
             const width = container.clientWidth;
             const height = container.clientHeight;
             if (!width || !height) return;
+            ribbon.resize(width, height);
             camera.aspect = width / height;
             camera.updateProjectionMatrix();
             renderer.setSize(width, height);
@@ -400,7 +367,8 @@ function BuildingViewer({ mode, view, viewerRef, onStatusChange, onWeatherChange
         const onPageVisibility = () => {
             clearInput();
             slowFrames.sample(performance.now(), false);
-            if (!document.hidden) { refreshSky(); void refreshWeather(); }
+            lastTime = 0;
+            if (!document.hidden) refreshLighting();
         };
         document.addEventListener('visibilitychange', onPageVisibility);
 
@@ -411,7 +379,6 @@ function BuildingViewer({ mode, view, viewerRef, onStatusChange, onWeatherChange
         renderer.domElement.addEventListener('webglcontextlost', onContextLost);
 
         sceneRef.current = { fitView, setMode, resetWalk, handleKeyDown, handleKeyUp, clearInput, setHeld };
-        viewerRef.current = sceneRef.current;
         let loaderPromise;
         const getLoader = () => {
             loaderPromise ??= Promise.all([
@@ -534,20 +501,31 @@ function BuildingViewer({ mode, view, viewerRef, onStatusChange, onWeatherChange
         if (visibilityObserver) visibilityObserver.observe(container);
         else { viewerVisible = true; bootModels(); }
 
+        let ribbonStarted = false;
         const animate = (time) => {
             const dt = lastTime ? Math.min((time - lastTime) / 1000, 0.2) : 0;
             lastTime = time;
-            if (!viewerVisible || document.hidden || !sceneRef.current?.size) {
+            if (!viewerVisible || document.hidden || !container.clientWidth || !container.clientHeight) {
                 slowFrames.sample(time, false);
                 frameId = requestAnimationFrame(animate);
                 return;
             }
-            // 낮은 프레임이 지속되는 기기에서만 해상도를 줄입니다. / Reduce pixel load only when slow frames persist.
-            if (pixelRatio > 0.75 && slowFrames.sample(time)) {
+            const modelReady = Boolean(sceneRef.current?.size);
+            // Reduce pixel load only when slow model frames persist, before drawing the backdrop.
+            if (modelReady && pixelRatio > 0.75 && slowFrames.sample(time)) {
                 pixelRatio = 0.75;
                 renderer.setPixelRatio(pixelRatio);
                 renderer.setSize(container.clientWidth, container.clientHeight);
             }
+            if (ribbonStarted && !reducedMotion.matches) ribbonTime += dt;
+            ribbonStarted = true;
+            renderer.clear();
+            ribbon.render(renderer, reducedMotion.matches ? 0 : ribbonTime);
+            if (!modelReady) {
+                frameId = requestAnimationFrame(animate);
+                return;
+            }
+            renderer.clearDepth();
             if (modeNow === 'walk') {
                 const turn = (held.has('arrowleft') ? 1 : 0) - (held.has('arrowright') ? 1 : 0);
                 yaw += turn * dt * 1.55;
@@ -572,7 +550,6 @@ function BuildingViewer({ mode, view, viewerRef, onStatusChange, onWeatherChange
             } else {
                 controls.update();
             }
-            sky.position.copy(camera.position);
             renderer.render(scene, camera);
             frameId = requestAnimationFrame(animate);
         };
@@ -581,15 +558,12 @@ function BuildingViewer({ mode, view, viewerRef, onStatusChange, onWeatherChange
         return () => {
             disposed = true;
             bootRequest.abort();
-            skyAbort.abort();
-            window.clearInterval(skyTimer);
-            window.clearInterval(weatherTimer);
+            window.clearInterval(lightingTimer);
             cancelAnimationFrame(frameId);
             observer.disconnect();
             visibilityObserver?.disconnect();
             controls.dispose();
-            sky.geometry.dispose();
-            sky.material.dispose();
+            ribbon.dispose();
             renderer.domElement.removeEventListener('pointerdown', pointerDown);
             renderer.domElement.removeEventListener('pointermove', pointerMove);
             renderer.domElement.removeEventListener('pointerup', pointerEnd);
@@ -603,10 +577,9 @@ function BuildingViewer({ mode, view, viewerRef, onStatusChange, onWeatherChange
             sun.shadow.dispose();
             renderer.dispose();
             renderer.domElement.remove();
-            viewerRef.current = null;
             sceneRef.current = null;
         };
-    }, [onStatusChange, onWeatherChange, viewerRef]);
+    }, [onStatusChange]);
     useEffect(() => { sceneRef.current?.setMode(mode); }, [mode]);
     useEffect(() => { sceneRef.current?.fitView(view.name); }, [view]);
 
@@ -617,10 +590,10 @@ function BuildingViewer({ mode, view, viewerRef, onStatusChange, onWeatherChange
                 ref={containerRef}
                 tabIndex={0}
                 role="group"
-                onKeyDown={(event) => sceneRef.current?.handleKeyDown(event)}
+                onKeyDown={(event) => { if (!onShortcut(event)) sceneRef.current?.handleKeyDown(event); }}
                 onKeyUp={(event) => sceneRef.current?.handleKeyUp(event)}
                 onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) sceneRef.current?.clearInput(); }}
-                aria-label={mode === 'walk' ? '광장과 로비 걷기. WASD로 이동하고 방향키로 전진과 회전, Shift를 함께 누르면 빠르게 이동합니다. 화면을 드래그해 둘러봅니다.' : '건축 모형. 드래그 또는 방향키로 회전하고 스크롤로 확대합니다.'}
+                aria-label={mode === 'walk' ? '광장과 로비 걷기. WASD로 이동하고 방향키로 전진과 회전, Shift를 함께 누르면 빠르게 이동합니다. 화면을 드래그해 둘러봅니다.' : '건축 모형. 드래그 또는 방향키로 회전하고 스크롤로 확대합니다. M은 걷기, 1은 정면, 2는 뒷면, 0은 처음 시점입니다.'}
             />
             {mode === 'walk' && (
                 <div className="walk-pad" aria-label="걷기 이동 조작">
@@ -644,131 +617,30 @@ function App() {
         return root ? createEmbedBridge({ root, parent: window.parent }) : undefined;
     }, [embedded]);
     const [status, setStatus] = useState('loading');
-    const viewerRef = useRef(null);
-    const [weather, setWeather] = useState(null);
-    const [clock, setClock] = useState(() => new Date());
-    useEffect(() => { const timer = window.setInterval(() => setClock(new Date()), 60000); return () => window.clearInterval(timer); }, []);
-    const seoulTime = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit', hour12: false }).format(clock);
-    const observedTime = weather ? new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(weather.observedAt)) : null;
     const [mode, setMode] = useState('orbit');
     const [view, setView] = useState({ name: 'perspective' });
-    const [isFullscreen, setIsFullscreen] = useState(false);
-    const [fullscreenError, setFullscreenError] = useState('');
-    const experienceRef = useRef(null);
-    const ready = status === 'ready';
-    const fullscreenAvailable = document.fullscreenEnabled && typeof document.documentElement.requestFullscreen === 'function';
-    // 브라우저의 Escape 종료도 상태에 반영합니다. / Sync browser-driven fullscreen exits.
-    useEffect(() => {
-        const syncFullscreen = () => setIsFullscreen(document.fullscreenElement === experienceRef.current);
-        const exitOnEscape = (event) => {
-            if (event.key !== 'Escape' || document.fullscreenElement !== experienceRef.current) return;
-            document.exitFullscreen().catch(() => {
-                if (document.fullscreenElement === experienceRef.current) {
-                    setFullscreenError('전체 화면을 닫을 수 없습니다. 브라우저의 종료 기능을 사용해 주세요.');
-                }
-            });
-        };
-        document.addEventListener('fullscreenchange', syncFullscreen);
-        document.addEventListener('keydown', exitOnEscape);
-        return () => {
-            document.removeEventListener('fullscreenchange', syncFullscreen);
-            document.removeEventListener('keydown', exitOnEscape);
-        };
-    }, []);
 
-    const toggleFullscreen = async () => {
-        setFullscreenError('');
-        try {
-            if (document.fullscreenElement === experienceRef.current) {
-                await document.exitFullscreen();
-            } else {
-                await experienceRef.current?.requestFullscreen();
-            }
-        } catch {
-            setFullscreenError('전체 화면을 열 수 없습니다. 브라우저 설정을 확인해 주세요.');
-        }
+    const onShortcut = (event) => {
+        if (event.target !== event.currentTarget || status !== 'ready' || event.altKey || event.ctrlKey || event.metaKey || event.repeat) return false;
+        if (event.code === 'KeyM') setMode((previous) => previous === 'orbit' ? 'walk' : 'orbit');
+        else if (mode === 'orbit' && ['Digit0', 'Digit1', 'Digit2'].includes(event.code)) {
+            setView({ name: { Digit0: 'perspective', Digit1: 'front', Digit2: 'rear' }[event.code] });
+        } else return false;
+        event.preventDefault();
+        return true;
     };
 
     return (
-        <div className={`app-shell${embedded ? ' embedded' : ''}`}>
-            <header className="site-header">
-                <a className="brand" href="#top" aria-label="세종문화회관 건축 산책 처음으로">
-                    <span className="brand-mark" aria-hidden="true"><span /></span>
-                    <span><strong>세종문화회관</strong><small>ARCHITECTURE WALK</small></span>
-                </a>
-                <span className="header-location"><span /> SEOUL · GWANGHWAMUN</span>
-            </header>
-
-            <main id="top" className="main-content">
-                <section className="intro" aria-labelledby="page-title">
-                    <div className="intro-main">
-                        <p className="eyebrow"><span /> SEJONG CENTER FOR THE PERFORMING ARTS</p>
-                        <h1 id="page-title">도시의 중심에서,<br /><em>건축을 걷다.</em></h1>
-                        <p className="intro-copy">익숙한 광장의 풍경을 새로운 시선으로.<br />세종문화회관의 외관을 가까이에서 둘러보세요.</p><a className="theatre-entry" href={embedded ? "?theatre=1&embed=1" : "?theatre=1"}>대극장 내부 입장 <span aria-hidden="true">→</span></a>
-                    </div>
-                    <div className="intro-aside">
-                        <span className="aside-number">건축 산책</span>
-                        <span className="aside-line" />
-                        <p>지붕의 선과 열주,<br />광장에서 만나는 건축</p>
-                    </div>
-                </section>
-
-                <section className="experience" ref={experienceRef} aria-labelledby="viewer-title">
-                    <div className="experience-top">
-                        <div className="experience-title">
-                            <span className="status-dot" />
-                            <div><small>EXPLORE IN 3D</small><h2 id="viewer-title">세종문화회관 둘러보기</h2></div>
-                        </div>
-                        <div className="experience-controls">
-                            <div className="mode-switch" role="group" aria-label="둘러보기 방식">
-                                <button type="button" aria-pressed={mode === 'orbit'} disabled={!ready} onClick={() => setMode('orbit')}><span aria-hidden="true">◉</span> 모형 보기</button>
-                                <button type="button" aria-pressed={mode === 'walk'} disabled={!ready} onClick={() => setMode('walk')}><span aria-hidden="true">↟</span> 직접 걷기</button>
-                            </div>
-                            {fullscreenAvailable && (
-                                <button
-                                    type="button"
-                                    className="fullscreen-btn"
-                                    disabled={!ready}
-                                    onClick={toggleFullscreen}
-                                >
-                                    <span aria-hidden="true">{isFullscreen ? '⊟' : '⛶'}</span>
-                                    {isFullscreen ? '전체 화면 닫기' : '전체 화면'}
-                                </button>
-                            )}
-                        </div>
-                    </div>
-                    {fullscreenError && <p className="fullscreen-error" role="alert">{fullscreenError}</p>}
-                    <div className="view-frame">
-                        <BuildingViewer mode={mode} view={view} viewerRef={viewerRef} onStatusChange={setStatus} onWeatherChange={setWeather} />
-                        {status !== 'ready' && (
-                            <div className="viewer-status" role="status">
-                                <span>{status === 'loading' ? '건축 모델을 불러오는 중입니다.' : '모델을 불러오지 못했습니다.'}</span>
-                                {status === 'error' && <button type="button" onClick={() => window.location.reload()}>다시 불러오기</button>}
-                            </div>
-                        )}
-                        <div className="viewer-label" aria-hidden="true"><span>{mode === 'walk' ? 'GROUND WALK' : 'ARCHITECTURE MODEL'}</span><strong>{mode === 'walk' ? '광장을 걷는 시선' : '세종문화회관'}</strong></div>
-                        <div className="view-actions">
-                            {mode === 'orbit' && <>
-                                <button type="button" disabled={!ready} onClick={() => setView({ name: 'front' })}>정면 보기</button>
-                                <button type="button" disabled={!ready} onClick={() => setView({ name: 'rear' })}>뒷면 보기</button>
-                            </>}
-                            <button type="button" disabled={!ready} onClick={() => mode === 'walk' ? viewerRef.current?.resetWalk() : setView({ name: 'perspective' })}>{mode === 'walk' ? '시작 위치' : '처음 시점'}</button>
-                        </div>
-                        <p className="viewer-hint">
-                            <span className="hint-pointer">{mode === 'walk' ? '화면 드래그로 둘러보기 · WASD / 방향키로 이동 · Shift 빠르게' : '드래그 회전 · 더블클릭 중심 선택 · 오른쪽 드래그 이동 · 스크롤 확대'}</span>
-                            <span className="hint-touch">{mode === 'walk' ? '화면을 밀어 둘러보기 · 방향 버튼으로 이동' : '한 손가락으로 회전 · 두 손가락으로 이동과 확대'}</span>
-                        </p>
-                    </div>
-                    <div className="experience-bottom">
-                        <div className="guidance"><span className="guidance-icon" aria-hidden="true">✳</span><p>{mode === 'walk' ? '광장에서 대극장 로비와 별관 점포까지 걸을 수 있습니다.' : '모형을 회전하고 확대해 입면의 디테일을 살펴보세요.'}</p></div>
-                        <p className="model-note">서울 시간 {seoulTime} · {weather ? `김포공항 구름 관측 ${observedTime}` : '기상 관측을 가져오지 못해 구름은 임의로 표시합니다.'}<br />김포공항은 광화문과 기상이 다를 수 있습니다. 달의 위치는 근사이며 별은 연출입니다. <a href="https://aviationweather.gov/data/api/">NOAA 항공기상 관측</a></p>
-                    </div>
-                </section>
-            </main>
-            <footer className="site-footer"><span>SEJONG CENTER</span><span>건축을 바라보는 새로운 시선</span></footer>
-        </div>
+        <main className={`app-shell${embedded ? ' embedded' : ''}`} aria-label="세종문화회관 3D 모형">
+            <BuildingViewer mode={mode} view={view} onShortcut={onShortcut} onStatusChange={setStatus} />
+            <p className="visually-hidden" role="status">
+                {status === 'loading' ? '건축 모델을 불러오는 중입니다.' : status === 'error' ? '이 브라우저에서 3D 모형을 표시하지 못했습니다.' : ''}
+            </p>
+            <a className="journal-link" href="/journal/" target={embedded ? '_top' : undefined}>
+                개발기 보기 <span aria-hidden="true">↗</span>
+            </a>
+        </main>
     );
 }
 
-const TheatreExperience = React.lazy(() => import('./TheatreExperience.jsx'));
-createRoot(document.getElementById('root')).render(new URLSearchParams(window.location.search).get('theatre') === '1' ? <React.Suspense fallback={<p>대극장 체험을 불러오고 있습니다.</p>}><TheatreExperience /></React.Suspense> : <App />);
+createRoot(document.getElementById('root')).render(<App />);

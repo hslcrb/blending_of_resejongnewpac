@@ -1,0 +1,8 @@
+/* Wanted Sans v1.0.3 · SIL OFL 1.1; see WantedSans-OFL.txt. */
+@font-face {
+    font-family: "Wanted Sans Variable";
+    font-style: normal;
+    font-display: swap;
+    font-weight: 400 1000;
+    src: url("/fonts/WantedSansVariable.woff2") format("woff2");
+}

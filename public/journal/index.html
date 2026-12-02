@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="ko">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f4f5eb">
+    <meta name="description" content="세종문화회관 트윈의 모형, 화면, 배포를 기록한 개발 저널">
+    <title>개발기 · 세종문화회관 트윈</title>
+    <link rel="stylesheet" href="/fonts/wanted-sans.css">
+    <link rel="stylesheet" href="/journal/style.css">
+</head>
+<body>
+    <header class="masthead">
+        <a class="return" href="/"><span aria-hidden="true">←</span> 그래픽으로</a>
+        <span class="wordmark">SEJONG <span>·</span> FIELD NOTES</span>
+        <time datetime="2026-12-02">2026.12.02</time>
+    </header>
+    <main class="journal">
+        <section class="cover" aria-labelledby="journal-heading">
+            <div class="cover-copy">
+                <p class="kicker"><span></span> DIGITAL TWIN / DEVELOPMENT JOURNAL</p>
+                <h1 id="journal-heading">세종문화회관<br><em>개발기</em></h1>
+                <p class="lede">지도와 설명을 덜어낸 자리에 건축 모형과 느리게 움직이는 색을 남겼다. 어떤 것을 지우고 어떤 것을 보존했는지, 실제 화면의 변화부터 배포 과정까지 기록한다.</p>
+            </div>
+            <figure class="plate">
+                <svg viewBox="0 0 420 278" role="img" aria-labelledby="plate-title">
+                    <title id="plate-title">일곱 개 색띠가 교차 축을 따라 휘는 구조도</title>
+                    <defs><pattern id="grid" width="21" height="21" patternUnits="userSpaceOnUse"><path d="M 21 0 H 0 V 21" fill="none" stroke="#283c17" stroke-opacity=".20"/></pattern></defs>
+                    <rect width="420" height="278" fill="#e8f1d1"/>
+                    <path d="M0 0H102C146 92 56 157 118 278H0Z" fill="#aff33e"/>
+                    <path d="M102 0H149C193 92 103 157 165 278H118C56 157 146 92 102 0Z" fill="#fff"/>
+                    <path d="M149 0H194C238 92 148 157 210 278H165C103 157 193 92 149 0Z" fill="#94e59c"/>
+                    <path d="M194 0H259C303 92 213 157 275 278H210C148 157 238 92 194 0Z" fill="#9fe694"/>
+                    <path d="M259 0H304C348 92 258 157 320 278H275C213 157 303 92 259 0Z" fill="#fff"/>
+                    <path d="M304 0H360C404 92 314 157 376 278H320C258 157 348 92 304 0Z" fill="#a3e635"/>
+                    <path d="M360 0H420V278H376C314 157 404 92 360 0Z" fill="#fff"/>
+                    <rect width="420" height="278" fill="url(#grid)"/>
+                    <path d="M37 236H380M37 236V42M374 232l6 4-6 4M33 48l4-6 4 6" fill="none" stroke="#26381c" stroke-width="1.5"/>
+                    <circle cx="184" cy="141" r="5" fill="#1d3314"/>
+                    <circle cx="184" cy="141" r="11" fill="none" stroke="#1d3314"/>
+                </svg>
+                <figcaption><span>FIG. 01</span> 리본 필드의 색띠 · 개념도</figcaption>
+            </figure>
+        </section>
+
+        <div class="columns">
+            <aside class="rail">
+                <nav aria-label="저널 목차">
+                    <span class="kicker">IN THIS ENTRY</span>
+                    <a href="#canvas">01 &nbsp; 사라진 화면</a>
+                    <a href="#ribbon">02 &nbsp; 초록 리본</a>
+                    <a href="#model">03 &nbsp; 남겨둔 모형</a>
+                    <a href="#delivery">04 &nbsp; 검증과 배포</a>
+                </nav>
+                <dl class="edition"><div><dt>대상</dt><dd>세종문화회관 디지털 트윈</dd></div><div><dt>글꼴</dt><dd>Wanted Sans Variable</dd></div></dl>
+            </aside>
+            <article aria-label="개발 기록">
+                <section id="canvas">
+                    <span class="kicker">01 / SCREEN</span>
+                    <h2>첫 화면은 모형부터</h2>
+                    <p>첫 방문에서 소개 문장과 “대극장 내부 입장”을 거치던 흐름을 없앴다. 헤더, 설명 패널, 카메라 버튼, 하단 안내도 기본 화면에서 걷어냈다. 회관의 입면과 광장을 화면 전체에 놓고, 오른쪽 위에는 이 기록을 여는 링크 하나만 남겼다.</p>
+                    <p>예전 대극장 쿼리가 붙은 주소도 같은 그래픽을 연다. 기존 자료를 저장소에서 삭제하지는 않았다. 저널은 독립 정적 페이지라 모형이나 3D 엔진을 내려받지 않아도 읽을 수 있다.</p>
+                </section>
+                <section id="ribbon">
+                    <span class="kicker">02 / COLOR &amp; MOTION</span>
+                    <h2>회전보다 느린 흔들림</h2>
+                    <p>말차색과 흰색을 교차시킨 일곱 띠에 부드러운 경계와 고정 입자를 입혔다. 135°를 중심으로 최대 3.92°만 오가고, 교차 축의 사인 곡선이 띠를 조금씩 휘게 한다. 첫 프레임은 원래 각도와 20.75의 파형 위상에서 시작한다.</p>
+                    <p>띠는 모형과 같은 WebGL 캔버스의 첫 렌더 단계에서 그린다. 배경을 회전시키거나 저해상도 동영상을 반복하지 않는다. 브라우저에서 동작 감소를 설정하면 첫 프레임에 고정하고, WebGL 없이도 CSS 배경은 남는다.</p>
+                    <div class="swatches" aria-label="색상 순서: 말차, 흰색, 어린 버들, 연한 말차, 흰색, 밝은 말차, 흰색">
+                        <span style="--swatch:#aff33e"></span><span style="--swatch:#fff"></span><span style="--swatch:#94e59c"></span><span style="--swatch:#9fe694"></span><span style="--swatch:#fff"></span><span style="--swatch:#a3e635"></span><span style="--swatch:#fff"></span>
+                    </div>
+                </section>
+                <section id="model">
+                    <span class="kicker">03 / MODEL</span>
+                    <h2>광장과 회관은 그대로</h2>
+                    <p>회관, 광장, 정원과 주변 조형은 기존 GLB 27개에서 불러온다. 지도 및 거리 기반 교체를 다시 넣지 않았다. 기존 절차적 하늘 대신 리본을 노출하되 서울 태양 위치에 따른 조명과 야간 조명은 유지한다. 구름 관측이 필요 없어져 기상 호출은 하지 않는다.</p>
+                    <p>드래그와 확대는 그대로다. 키보드로 모형에 초점을 맞춘 뒤 <kbd>1</kbd>은 정면, <kbd>2</kbd>는 후면, <kbd>0</kbd>은 기본 시점, <kbd>M</kbd>은 걷기 전환이다. 걷는 동안 <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>로 이동한다.</p>
+                </section>
+                <section id="delivery">
+                    <span class="kicker">04 / DELIVERY</span>
+                    <h2>화면과 기록은 따로 배포하지 않는다</h2>
+                    <p>Cloudflare Pages가 GitHub <code>main</code>을 받아 Vite 출력물을 배포한다. 그래픽과 저널은 같은 배포에 포함된다. 경로, 배경의 시작 위상과 각도 진폭, 거리 기반 모델 전환이 다시 들어오지 않는지 검증 항목으로 남겼다.</p>
+                    <div class="source-links"><a href="https://github.com/hslcrb/blending_of_resejongnewpac/blob/main/docs/20261202-ribbon-journal.md">구현·검증 기록 ↗</a><a href="https://21st.dev/community/gradients">리본 레퍼런스 ↗</a><a href="https://github.com/wanteddev/wanted-sans">Wanted Sans · OFL ↗</a></div>
+                </section>
+            </article>
+        </div>
+    </main>
+    <footer class="masthead footer"><span class="wordmark">SEJONG <span>·</span> FIELD NOTES</span><a href="/">그래픽으로 돌아가기 ↑</a></footer>
+</body>
+</html>
