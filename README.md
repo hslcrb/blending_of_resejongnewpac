@@ -13,7 +13,7 @@ npm run dev
 
 `npm run build`는 Cloudflare Pages에 배포할 `dist` 디렉터리를 만듭니다. `main` 브랜치의 변경은 GitHub에 연결된 Cloudflare Pages에서 빌드합니다.
 
-현재 Blender 작업본은 수목과 서울 하늘을 포함한 `blender_work/20261104-live-sky/blender_work/20261104/sejong_trees_connected_20261104.blend`입니다. 이전 작업본과 `public/model/`의 원본들은 보존했습니다. Windows에서 `open-seoul-sky.cmd`를 실행하면 이 사본과 실시간 하늘이 함께 시작됩니다. 23개 원본에 대응하는 하늘 사본과 실행 방법은 `docs/blender-weather-sky-20261104.md`에 기록했습니다. 웹은 `public/model/streaming-manifest.json`의 기본 외형을 먼저 불러오고, 거리와 화면 크기에 맞춰 정원·실내·주변 상세 GLB를 추가로 받습니다. 반복되는 수목 형상은 공유 버퍼 3개로 재사용합니다. `?environment=legacy`는 이전 단일 모델을 유지합니다.
+현재 Blender 작업본은 수목과 서울 하늘을 포함한 `blender_work/20261104-live-sky/blender_work/20261104/sejong_trees_connected_20261104.blend`입니다. 이전 작업본과 `public/model/`의 원본들은 보존했습니다. Windows에서 `open-seoul-sky.cmd`를 실행하면 이 사본과 실시간 하늘이 함께 시작됩니다. 23개 원본에 대응하는 하늘 사본과 실행 방법은 `docs/blender-weather-sky-20261104.md`에 기록했습니다. 웹은 건축 모델과 정원·보행 공간의 GLB 27개를 3D 뷰어를 열 때 한 번 불러옵니다. 카메라 거리로 모델이나 그림자를 교체하지 않으며, 지도·위성·GIS·전국 도로 기능은 제공하지 않습니다. [개발기](docs/20261202-campus-only-rendering.md)
 
 항공사진을 참고해 별관 지붕의 앞뒤 길이를 본관의 약 50%로 늘리고 뒤 정원에 굽은 화단·벽돌 보행 공간과 수목을 보강했습니다. 이 비례와 위치는 사진에 따른 근사이며 실측값이 아닙니다. `scripts/build_sejong.py`는 이전 모델을 재생성하므로 현재 MCP 수정본을 덮어쓰는 용도로 사용하지 마세요. 부조·화면·현수막과 새 포장·석재 무늬는 직접 제작했으며 사진에서 잘라 쓰지 않았습니다.
 
@@ -25,7 +25,7 @@ npm run dev
 
 NOAA API는 브라우저 CORS를 지원하지 않아 Cloudflare Pages Function `/api/weather`가 단일 공항 관측을 가져온다. 10분 캐시로 요청을 줄이고 오래된 응답은 제공하지 않는다. Vite 개발 서버에는 Pages Function이 없으므로 로컬 화면은 기상 실패 대체 상태가 정상이다. 2026-11-04 운영 경로에서 실제 관측 시각과 응답을 확인했다. 과거 프로젝트의 Blender 파일은 `blender_work/20261104-gis-import/sky/README.md`에 기록된 24시간 키프레임과 수동 실행 스크립트를 보존한다.
 
-## 세종·서울·다른 지역 둘러보기
+## 이전 지도 기능 기록 (현재 웹 뷰어에서는 비활성)
 
 광화문 주변과 서울 전역을 한 장면에서 전환한다. 파빌리온·정원·걷기는 기존 상세 모형을 유지한다. 서울 건물은 GIS 50m 격자 평균이며 개별 건물 형태가 아니다. 돋보기는 선택 위치의 건물 후보와 지번·원본 29개 필드를 보여 준다. 전시천리안은 695,753건의 건물 위치를 투사하며, 겹칠 때에는 일부 요약 레이블과 전체 검색·지역별 목록으로 정보를 확인한다. 좌표 이상치 2건은 서울 범위 밖이다.
 

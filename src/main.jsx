@@ -1,5 +1,4 @@
-import NationalBuildingChanges from './NationalBuildingChanges.jsx';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -10,44 +9,19 @@ import { focusOrbitAt } from './orbitFocus.js';
 import { rearGroundHeight } from './rearGround.js';
 import { surroundingsGroundHeight } from './surroundingsGround.js';
 import { surroundingsView } from './surroundingsViews.js';
-import { createSpatialModelStreamer, validateStreamManifest } from './modelStreaming.js';
 import { disposeModelResources, shouldCastModelShadow } from './modelResources.js';
 import { createSlowFrameDetector } from './framePerformance.js';
-import { setCampusLayout } from './campusLayout.js';
-import { cameraNearPlane } from './cameraClipping.js';
 import { seoulSolarPosition, sunDirection, cloudFractionFromMetar, moonPosition, lightingForSun } from './skyState.js';
 import { createSkyMaterial, createCampusNightLights } from './skyVisual.js';
-import { createCityLayer, disposeCityLayer } from './cityLayer.js';
-import { SEJONG_IN_SEOUL } from './area/coordinates.ts';
-import { createBuildingExplorer } from './area/building-explorer.ts';
-import { useBuildingInformation, BuildingInformationPanel } from './area/BuildingInformation.jsx';
-import NationalCulturalExplorer from './NationalCulturalExplorer.jsx';
-import { createBasemapLayer, groundFootprint } from './basemapLayer.js';
-import { createGeographyLayer } from './geographyLayer.js';
-import GeographyInformation from './GeographyInformation.jsx';
-import { createNationalMapSource } from './nationalMapLayers.js';
-import { createNationalMapRenderer, groundBoundsFromCamera } from './nationalMapRenderer.js';
-import { NationalMapInformation } from './NationalMapInformation.jsx';
-import { NationalMapControls } from './NationalMapControls.jsx';
-import { createNationalRoadSource } from './nationalRoadTiles.js';
-import { roadViewportBounds, roadAutoAllowed } from './nationalRoadView.js';
-import { NationalRoadControls } from './NationalRoadControls.jsx';
-import { GEOGRAPHY_CATEGORIES } from './geographyLayer.js';
-import { ALL_ADMIN_REGIONS, regionCodeFromName, regionCodeFromBuilding } from './geographyView.js';
 import { createEmbedBridge } from './embedBridge.js';
-import { latLonTo5186, geoToWorld, worldToGeo } from './mapProjection.js';
+import { CAMPUS_MODELS, CAMPUS_FOCUS } from './campusSceneAssets.js';
 import './style.css';
-
-const EMPTY_NATIONAL_LAYERS = Object.freeze([]);
-const ROAD_LAYERS = Object.freeze(['expressway','national','local']);
-const roadRestricted = () => window.matchMedia('(max-width: 767px)').matches || (Number.isFinite(navigator.deviceMemory) && navigator.deviceMemory <= 4);
 
 // GLB의 광장, 정문과 로비에 맞춘 보행 범위입니다. / Walkable plaza, entrance and lobby from the GLB.
 const WALK_START = new THREE.Vector3(33.1, 1.7, 27);
 const WALK_SPEED = 2;
 const WALK_FAST_SPEED = 5;
-// Show the surrounding district by default; retain the original model as a fallback.
-const SHOW_SURROUNDINGS = new URLSearchParams(window.location.search).get('environment') !== 'legacy';
+const SHOW_SURROUNDINGS = true;
 function groundHeight(x, z) {
     if (SHOW_SURROUNDINGS) {
         const height = surroundingsGroundHeight(x, z);
@@ -104,11 +78,9 @@ function MoveButton({ direction, label, symbol, setHeld }) {
     );
 }
 
-function BuildingViewer({ mode, view, viewerRef, onStatusChange, onWeatherChange, area, sight, magnifier, onAreaStatus, onStart, onInspection, onInspectionState, onProjection, mapProvider, onMapStatus, locationRequest, boundaries, allRegions, onGeographyStatus, overviewRequest, nationalSource, nationalLayers, onNationalStatus, roadSource, roadLayers, roadMode, onRoadStatus }) {
+function BuildingViewer({ mode, view, viewerRef, onStatusChange, onWeatherChange }) {
     const containerRef = useRef(null);
     const sceneRef = useRef(null);
-    const requestedTools = useRef({ area, sight, magnifier, mapProvider, locationRequest, boundaries, allRegions, nationalLayers, roadLayers, roadMode });
-    requestedTools.current = { area, sight, magnifier, mapProvider, locationRequest, boundaries, allRegions, nationalLayers, roadLayers, roadMode };
 
     useEffect(() => {
         const container = containerRef.current;
@@ -159,8 +131,7 @@ function BuildingViewer({ mode, view, viewerRef, onStatusChange, onWeatherChange
         scene.add(fill);
 
         let disposed = false;
-        let areaNow = 'local';
-        let basemap = null;
+        const areaNow = 'local';
         const skyAbort = new AbortController();
         const solarVector = new THREE.Vector3(0, 1, 0);
         let observedCloud = null, weatherSequence = 0, nightLights = null;
@@ -180,7 +151,6 @@ function BuildingViewer({ mode, view, viewerRef, onStatusChange, onWeatherChange
             sky.material.uniforms.starRotation.value = (now.getTime() / 86164090 * Math.PI * 2) % (Math.PI * 2);
             sky.material.uniforms.daylight.value = lighting.daylight;
             sky.material.uniforms.cloudAmount.value = observedCloud ?? 0.15;
-            basemap?.setBrightness(lighting.basemap);
             ambient.intensity = lighting.ambient;
             sun.intensity = lighting.sun;
             fill.intensity = lighting.fill;
@@ -217,149 +187,10 @@ function BuildingViewer({ mode, view, viewerRef, onStatusChange, onWeatherChange
         nightLights = createCampusNightLights();
         detail.add(nightLights.group);
         refreshSky();
-        let city = null, cityPromise = null, areaSequence = 0, focusSequence = 0, explorer = null;
-        let locationMarker = null, nationalBuildingFeatures = [];
-        const mapCredit = document.createElement('div');
-        mapCredit.className = 'map-attribution'; container.appendChild(mapCredit);
-        basemap = createBasemapLayer({ scene, attributionElement: mapCredit, height: -0.4, onStatus: onMapStatus });
-        basemap.setProvider(requestedTools.current.mapProvider);
-        // [행정 경계와 지면 정보 / Administrative boundaries and ground data]
-        // 범위에 필요한 행정동만 불러오고 전체 보기는 사용자가 선택합니다.
-        // Load the focused region on demand; nationwide loading is an explicit choice.
-        let geography = null, geographicLabels = [], geographyGeneration = 0, regionGeneration = 0, regionTimer = 0, regionKey = '', viewportRegions = [], geographyQueries = 0;
-        geography = createGeographyLayer({scene, height:0.08, onStatus:status => {
-            onGeographyStatus(status);
-            if (status.state === 'ready' && geography) geographicLabels = geography.getLabels({mode:areaNow, categories:['province','district-detail','admin-detail']});
-        }});
-        const syncGeographyRegion = async (easting, northing) => {
-            if (!geography || requestedTools.current.allRegions || areaNow === 'local') return;
-            const token = ++regionGeneration;
-            try {
-                const target = geoToWorld('seoul', easting, northing);
-                const matches = await geography.query({...target, mode:'national', radius:0, categories:['province']});
-                if (disposed || token !== regionGeneration || requestedTools.current.allRegions) return;
-                const region = matches.map(hit => regionCodeFromName(hit.feature.properties?.fields?.MNG_NAM)).find(Boolean) || '';
-                const codes=[...new Set([...viewportRegions,...(region ? [region] : [])])].sort();
-                const key=codes.join(',');if (key !== regionKey) {regionKey=key;await geography.setRegions(codes);}
-            } catch { /* layer status offers a retry / 상태 UI에서 다시 시도 */ }
-        };
-        const syncGeographyViewport = async () => {
-            if (!geography || requestedTools.current.allRegions || areaNow !== 'seoul') return;
-            const token = ++regionGeneration, footprint=groundFootprint(camera,0);
-            if (footprint.length < 3) return;
-            const points=footprint.map(p=>worldToGeo('seoul',p.x,p.z));
-            const e=points.map(p=>p.easting), n=points.map(p=>p.northing);
-            const bounds={minE:Math.min(...e),minN:Math.min(...n),maxE:Math.max(...e),maxN:Math.max(...n)};
-            try {
-                // 넓은 전국 축척에서는 자동 전체 다운로드 대신 중심 권역만 선택합니다.
-                // At national scale, automatic loading is limited to the center region.
-                let names;
-                if (Math.max(bounds.maxE-bounds.minE,bounds.maxN-bounds.minN)>350000) {
-                    const p=worldToGeo('seoul',controls.target.x,controls.target.z),w=geoToWorld('seoul',p.easting,p.northing);
-                    names=(await geography.query({...w,mode:'national',radius:0,categories:['province']})).map(hit=>hit.feature.properties?.fields?.MNG_NAM);
-                } else names=await geography.getProvinceNames(bounds);
-                if (disposed || token !== regionGeneration || requestedTools.current.allRegions) return;
-                viewportRegions=[...new Set(names.map(regionCodeFromName).filter(Boolean))].sort();
-                const key=viewportRegions.join(',');if(key!==regionKey){regionKey=key;await geography.setRegions(viewportRegions);}
-            } catch { /* layer status offers retry / 상태 UI에서 다시 시도 */ }
-        };
-        const scheduleGeographyRegion = () => {
-            window.clearTimeout(regionTimer);
-            if (geographyQueries || requestedTools.current.allRegions || areaNow !== 'seoul') return;
-            regionTimer = window.setTimeout(() => {void syncGeographyViewport();},500);
-        };
-        controls.addEventListener('end', scheduleGeographyRegion);
-        const setGeographyOptions = async (show, all) => {
-            const token = ++geographyGeneration; ++regionGeneration;
-            if (!show) { geographicLabels = []; await geography.setVisible(false); return; }
-            regionKey = all ? '*' : ''; viewportRegions=[];
-            await geography.setRegions(all ? ALL_ADMIN_REGIONS : []);
-            if (disposed || token !== geographyGeneration) return;
-            await geography.setMode(areaNow);
-            if (disposed || token !== geographyGeneration) return;
-            await geography.setVisible(true);
-            if (disposed || token !== geographyGeneration) return;
-            if (!all) scheduleGeographyRegion();
-        };
-        const inspectGeography = async value => {
-            if (!geography || !value || disposed) return null;
-            geographyQueries++;window.clearTimeout(regionTimer);
-            try {
-                // 문화시설 좌표는 모형 로딩 전에도 서울 좌표축으로 독립 조회합니다.
-                // National candidate coordinates use the Seoul GIS axes even before the model loads.
-                const queryMode=value.context==='national-location'?'seoul':areaNow;
-                if (value.context==='national-location' && value.regionCode && !requestedTools.current.allRegions) {
-                    ++regionGeneration;
-                    const codes=[...new Set([...viewportRegions,value.regionCode])].sort();
-                    const key=codes.join(',');if(key!==regionKey){regionKey=key;await geography.setRegions(codes);}
-                } else await syncGeographyRegion(value.easting,value.northing);
-                if (disposed) return null;
-                const target = geoToWorld(queryMode,value.easting,value.northing), radius = queryMode === 'local' ? 75 : 150;
-                const hits = await geography.query({...target,mode:queryMode,radius});
-                const insideSeoul = hits.some(hit => hit.category==='district-detail' && hit.contains);
-                return {hits,radius,insideSeoul};
-            } finally {geographyQueries--;}
-        };
-        refreshSky();
-        let coreAsset;
-        let streamer;
+        const campusAssets = [];
         let viewerVisible = false;
-        // [백지도 시설·지형 / National overview points and boundaries]
-        // 기존 지면 절두체와 동일한 범위를 사용하고 숨겨진 화면에서는 요청을 취소합니다.
-        // Reuse the ground footprint and cancel requests while the viewer is hidden.
-        const national = createNationalMapRenderer({scene,camera,source:nationalSource,height:0.12,onStatus:onNationalStatus});
-        const roads = createNationalMapRenderer({scene,camera,source:roadSource,height:0.13,onStatus:status=>onRoadStatus({...status,message:status.message.replace('백지도 원본','전국 도로 원본').replace('백지도 부가 레이어','전국 도로').replace('백지도 부가 자료','전국 도로 자료')})});
-        let roadHidesSeoul=false;
-        let nationalTimer=0, lastNationalTime=0;
-        const lastNationalPosition=new THREE.Vector3(Infinity,Infinity,Infinity), lastNationalDirection=new THREE.Vector3();
-        const nationalBounds = () => {
-            const footprint=groundFootprint(camera,0.12);
-            if(footprint.length<3)return groundBoundsFromCamera(camera,areaNow,0.12);
-            const coords=footprint.map(p=>worldToGeo(areaNow,p.x,p.z));
-            return [Math.min(...coords.map(p=>p.easting)),Math.min(...coords.map(p=>p.northing)),Math.max(...coords.map(p=>p.easting)),Math.max(...coords.map(p=>p.northing))];
-        };
-        const setNationalOptions = () => {
-            if(disposed)return Promise.resolve(false);
-            const enabled=viewerVisible && !document.hidden && (requestedTools.current.sight || requestedTools.current.magnifier);
-            const bounds=enabled ? nationalBounds() : undefined;
-            const mapRequest=national.update({layers:enabled ? requestedTools.current.nationalLayers : [],bounds,mode:areaNow,sight:enabled && requestedTools.current.sight});
-            const position=worldToGeo(areaNow,camera.position.x,camera.position.z);
-            const roadBounds=enabled ? roadViewportBounds(bounds,{walking:modeNow==='walk',position:[position.easting,position.northing]}) : null;
-            const roadMode=requestedTools.current.roadMode;
-            const manualRequired=roadMode==='auto' && roadBounds && !roadAutoAllowed(roadBounds);
-            const useRoad=enabled && roadMode!=='off' && roadBounds && !manualRequired;
-            const hideSeoul=Boolean(useRoad);
-            container.dataset.seoulRoadsHidden=String(hideSeoul);
-            if(hideSeoul!==roadHidesSeoul){roadHidesSeoul=hideSeoul;geography.setCategories(hideSeoul ? Object.keys(GEOGRAPHY_CATEGORIES).filter(key=>key!=='roads') : null);}
-            const roadRequest=roads.update({layers:useRoad ? requestedTools.current.roadLayers : [],bounds:useRoad ? roadBounds : undefined,mode:areaNow,sight:false});
-            if(!useRoad || !requestedTools.current.roadLayers.length)roadSource.clearCache();
-            if(enabled && roadMode!=='off' && !roadBounds)onRoadStatus({state:'zoom',message:'전국 도로를 표시하려면 가로·세로 각각 50km 이내로 확대해 주세요.'});
-            else if(enabled && manualRequired)onRoadStatus({state:'manual',message:'10km보다 넓은 범위입니다. 데이터 사용량을 확인하고 직접 불러올 수 있습니다.'});
-            else if(useRoad && !requestedTools.current.roadLayers.length)onRoadStatus({state:'idle',message:'표시할 전국 도로 종류를 선택해 주세요.'});
-            return Promise.all([mapRequest,roadRequest]);
-        };
-        const scheduleNational = () => {
-            window.clearTimeout(nationalTimer);
-            if(disposed || !viewerVisible || document.hidden || !(requestedTools.current.sight || requestedTools.current.magnifier))return;
-            nationalTimer=window.setTimeout(()=>void setNationalOptions().catch(()=>{}),300);
-        };
-        controls.addEventListener('end',scheduleNational);
-        const inspectNational = value => {
-            if(!value)return Promise.resolve([]);
-            const bounds=nationalBounds(),metresPerPixel=Math.max(bounds[2]-bounds[0],bounds[3]-bounds[1])/Math.max(1,container.clientWidth);
-            const radius=Math.min(25000,Math.max(75,metresPerPixel*8));
-            return national.inspectAt({easting:value.easting,northing:value.northing,radius});
-        };
-        const inspectRoads = value => {
-            if(!value)return Promise.resolve([]);
-            const bounds=nationalBounds(),metresPerPixel=Math.max(bounds[2]-bounds[0],bounds[3]-bounds[1])/Math.max(1,container.clientWidth);
-            const radius=Math.min(500,Math.max(150,metresPerPixel*8));
-            return roads.inspectAt({easting:value.easting,northing:value.northing,radius});
-        };
-        let lastSpatialUpdate = -Infinity;
         let startedLoading = false;
         const bootRequest = new AbortController();
-        const shadowFocus = new THREE.Vector3(Infinity, Infinity, Infinity);
         let modeNow = 'orbit';
         let activePreset = 'perspective';
         let userAdjusted = false;
@@ -389,7 +220,6 @@ function BuildingViewer({ mode, view, viewerRef, onStatusChange, onWeatherChange
             if (modeNow === 'orbit' && sceneRef.current?.size && !userAdjusted && !gestureActive) {
                 sceneRef.current.fitView(activePreset);
             }
-            scheduleNational();
         };
         const observer = new ResizeObserver(resize);
         observer.observe(container);
@@ -397,7 +227,6 @@ function BuildingViewer({ mode, view, viewerRef, onStatusChange, onWeatherChange
 
         const fitView = (name) => {
             if (!sceneRef.current?.size || modeNow !== 'orbit') return;
-            if (areaNow === 'seoul') { resetArea(); return; }
             activePreset = name;
             userAdjusted = false;
             if (SHOW_SURROUNDINGS) {
@@ -487,7 +316,6 @@ function BuildingViewer({ mode, view, viewerRef, onStatusChange, onWeatherChange
                     fitView('perspective');
                 }
             }
-            scheduleNational();
         };
 
         const handleKeyDown = (event) => {
@@ -572,9 +400,7 @@ function BuildingViewer({ mode, view, viewerRef, onStatusChange, onWeatherChange
         const onPageVisibility = () => {
             clearInput();
             slowFrames.sample(performance.now(), false);
-            streamer?.setPaused(document.hidden || !viewerVisible);
             if (!document.hidden) { refreshSky(); void refreshWeather(); }
-            void setNationalOptions().catch(()=>{});
         };
         document.addEventListener('visibilitychange', onPageVisibility);
 
@@ -584,93 +410,8 @@ function BuildingViewer({ mode, view, viewerRef, onStatusChange, onWeatherChange
         };
         renderer.domElement.addEventListener('webglcontextlost', onContextLost);
 
-        // [광화문과 서울 전환 / Switch between campus and Seoul]
-        // 같은 상세 모형의 좌표를 변환하고 서울 격자는 처음 선택할 때만 불러옵니다.
-        // Transform the same detailed campus and lazily load the Seoul grid.
-        const resetArea = () => {
-            if (areaNow === 'seoul') {
-                controls.target.set(-450, 0, -1700);
-                camera.near = 30; camera.far = 180000;
-                camera.position.set(18000, 42000, 25000);
-                camera.position.sub(controls.target).multiplyScalar(Math.max(1, 1.05 / camera.aspect)).add(controls.target);
-                controls.minDistance = 400; controls.maxDistance = 140000;
-                camera.updateProjectionMatrix(); controls.update();
-            } else {
-                camera.far = 2000; controls.minDistance = 2.5; controls.maxDistance = 1000;
-                camera.updateProjectionMatrix(); fitView('perspective');
-            }
-        };
-        const setAreaView = async (next, preserveFocus = false) => {
-            if (!model) return;
-            if (!preserveFocus) focusSequence++;
-            const serial = ++areaSequence;
-            areaNow = next;
-            if (modeNow === 'walk') setMode('orbit');
-            if (city) city.visible = next === 'seoul';
-            if (locationMarker) locationMarker.visible = next === 'seoul';
-            detail.rotation.y = next === 'seoul' ? SEJONG_IN_SEOUL.rotationY : 0;
-            detail.position.set(next === 'seoul' ? SEJONG_IN_SEOUL.x : 0, 0, next === 'seoul' ? SEJONG_IN_SEOUL.z : 0);
-            detail.updateMatrixWorld(true);
-            refreshSky(); resetArea(); explorer?.modeChanged(); scheduleNational();
-            void geography?.setMode(next); scheduleGeographyRegion();
-            if (next === 'local') { onAreaStatus('세종문화회관과 광화문 주변'); return true; }
-            onAreaStatus('서울 전역을 불러오고 있습니다.');
-            try {
-                if (!cityPromise) cityPromise = fetch('/area/seoul-grid.json', {signal:bootRequest.signal}).then(async response => {
-                    if (!response.ok) throw new Error('grid request failed');
-                    const data = await response.json();
-                    if (data.cells?.length !== 123626) throw new Error('invalid grid count');
-                    return createCityLayer(data);
-                }).catch(error => { cityPromise = null; throw error; });
-                const loaded = await cityPromise;
-                if (disposed) { disposeCityLayer(loaded); return; }
-                if (!city) { city = loaded; scene.add(city); }
-                city.visible = areaNow === 'seoul';
-                if (serial === areaSequence && areaNow === 'seoul') { onAreaStatus('서울 전역과 광화문 주변'); return true; }
-                return false;
-            } catch (error) {
-                if (!disposed && serial === areaSequence && error.name !== 'AbortError') onAreaStatus('서울 격자를 불러오지 못했습니다. 다시 불러와 주세요.');
-                return false;
-            }
-        };
-        const setTools = (show, inspect) => explorer?.configure(show, inspect);
-        const focusLocation = async (request) => {
-            const coordinates = request?.coordinates;
-            if (!model || !Array.isArray(coordinates) || coordinates.length !== 2 || !coordinates.every(Number.isFinite)) return;
-            const serial = ++focusSequence;
-            const gridReady = await setAreaView('seoul', true);
-            if (disposed || areaNow !== 'seoul' || serial !== focusSequence) return;
-            const {easting, northing} = latLonTo5186(coordinates[0], coordinates[1]);
-            const position = geoToWorld('seoul', easting, northing);
-            controls.target.set(position.x, 0, position.z);
-            camera.position.set(position.x + 600, 1100, position.z + 800);
-            controls.minDistance = 40; controls.update();
-            userAdjusted = true; scheduleNational();
-            if (!locationMarker) {
-                locationMarker = new THREE.Mesh(new THREE.SphereGeometry(35, 16, 12), new THREE.MeshBasicMaterial({color:0xe24527}));
-                scene.add(locationMarker);
-            }
-            locationMarker.position.set(position.x, 40, position.z);
-            onAreaStatus(gridReady ? '문화시설 변경 후보의 대표 위치 · 실제 출입구와 다를 수 있습니다.' : '서울 격자를 불러오지 못했습니다. 후보 위치는 지도에 표시합니다.');
-            basemap?.update(camera, {width:container.clientWidth,height:container.clientHeight,mode:areaNow});
-            const region = regionCodeFromBuilding(request.fields?.A30);
-            if (region && !requestedTools.current.allRegions) {viewportRegions=[...new Set([...viewportRegions,region])].sort();regionKey=viewportRegions.join(',');void geography?.setRegions(viewportRegions);}
-            else scheduleGeographyRegion();
-        };
-        const showNational = () => {
-            if (areaNow !== 'seoul') return;
-            focusSequence++;userAdjusted=true;
-            controls.target.set(0,0,-50000);camera.near=200;camera.far=6000000;
-            camera.position.set(0,2000000,450000);controls.minDistance=400;controls.maxDistance=4000000;
-            camera.updateProjectionMatrix();controls.update();
-            basemap?.update(camera,{width:container.clientWidth,height:container.clientHeight,mode:'seoul'});
-            scheduleNational();
-            onAreaStatus('전국 행정동과 문화시설 후보 · 전국 건물 변경분과 서울 건물 자료');
-        };
-        sceneRef.current = { setNationalBuildingFeatures: value => { nationalBuildingFeatures = value; explorer?.setChangeFeatures(value); }, fitView, setMode, resetWalk, handleKeyDown, handleKeyUp, clearInput, setHeld, setAreaView, setTools, focusLocation, showNational, setGeographyOptions, inspectGeography, cancelPendingFocus: () => {focusSequence++;regionGeneration++;window.clearTimeout(regionTimer);}, retryGeography: () => geography?.retry(), setMapProvider: value => basemap?.setProvider(value), retryMap: () => basemap?.retry(), inspectCenter: () => explorer?.center(), setNationalOptions, refreshNational: scheduleNational, inspectNational, inspectRoads, retryNational: () => setNationalOptions(), retryRoads: () => setNationalOptions() };
+        sceneRef.current = { fitView, setMode, resetWalk, handleKeyDown, handleKeyUp, clearInput, setHeld };
         viewerRef.current = sceneRef.current;
-
-        // 주 건물은 먼저, 주변 세부는 공간별로 내려받습니다. / Load core first and stream spatial detail separately.
         let loaderPromise;
         const getLoader = () => {
             loaderPromise ??= Promise.all([
@@ -713,136 +454,82 @@ function BuildingViewer({ mode, view, viewerRef, onStatusChange, onWeatherChange
             });
             instanceTreeMeshes(root, { animations: gltf.animations });
             root.updateWorldMatrix(true, true);
-            const casters = [];
             root.traverse((mesh) => {
                 if (!mesh.isMesh) return;
-                const bounds = new THREE.Box3().setFromObject(mesh);
-                if (shouldCastModelShadow(mesh, bounds)) casters.push({ mesh, bounds });
+                mesh.castShadow = shouldCastModelShadow(mesh, new THREE.Box3().setFromObject(mesh));
             });
-            return {
-                root,
-                setShadows(enabled) { for (const { mesh } of casters) mesh.castShadow = enabled; },
-                updateCoreShadows(point) {
-                    let changed = false;
-                    for (const { mesh, bounds } of casters) {
-                        const enabled = bounds.distanceToPoint(point) <= 75;
-                        if (mesh.castShadow !== enabled) { mesh.castShadow = enabled; changed = true; }
-                    }
-                    return changed;
-                },
-                dispose() { disposeModelResources(root); },
-            };
+            return { root, dispose() { disposeModelResources(root); } };
         };
-        const installCore = (asset, focusBounds = null) => {
-            coreAsset = asset;
-            model = new THREE.Group();
-            model.name = 'Sejong spatial district';
-            model.userData.inspectionModel = true;
-            model.add(asset.root);
-            detail.add(model);
-            explorer = createBuildingExplorer({host:container,element:renderer.domElement,camera,controls,detail,city:() => city,mode:() => areaNow,draw:() => {},onStart,onInspection,onState:onInspectionState,onProjection,geographyLabels:() => [...geographicLabels,...national.getLabels()]});
-            explorer.setChangeFeatures(nationalBuildingFeatures);
-            explorer.configure(requestedTools.current.sight, requestedTools.current.magnifier);
-            const bounds = new THREE.Box3();
+        const finishCampus = () => {
+            const bounds = new THREE.Box3(
+                new THREE.Vector3(...CAMPUS_FOCUS.min), new THREE.Vector3(...CAMPUS_FOCUS.max),
+            );
             const framePoints = [];
-            const sample = new THREE.Vector3();
-            if (!focusBounds) asset.root.traverse((object) => {
-                if (!object.isMesh || /^(ground|line)$/i.test(object.name)) return;
-                const objectBounds = new THREE.Box3().setFromObject(object);
-                bounds.union(objectBounds);
-                if (SHOW_SURROUNDINGS) {
-                    for (const x of [objectBounds.min.x, objectBounds.max.x]) {
-                        for (const y of [objectBounds.min.y, objectBounds.max.y]) {
-                            for (const z of [objectBounds.min.z, objectBounds.max.z]) framePoints.push(new THREE.Vector3(x, y, z));
-                        }
-                    }
-                    return;
-                }
-                const positions = object.geometry.attributes.position;
-                if (!positions) return;
-                const stride = Math.max(1, Math.floor(positions.count / 20000));
-                for (let i = 0; i < positions.count; i += stride) {
-                    sample.fromBufferAttribute(positions, i).applyMatrix4(object.matrixWorld);
-                    framePoints.push(sample.clone());
-                }
-            });
-            if (focusBounds) {
-                bounds.min.fromArray(focusBounds.min);
-                bounds.max.fromArray(focusBounds.max);
-                for (const x of [bounds.min.x, bounds.max.x]) {
-                    for (const y of [bounds.min.y, bounds.max.y]) {
-                        for (const z of [bounds.min.z, bounds.max.z]) framePoints.push(new THREE.Vector3(x, y, z));
-                    }
+            for (const x of [bounds.min.x, bounds.max.x]) {
+                for (const y of [bounds.min.y, bounds.max.y]) {
+                    for (const z of [bounds.min.z, bounds.max.z]) framePoints.push(new THREE.Vector3(x, y, z));
                 }
             }
-            if (bounds.isEmpty()) bounds.setFromObject(model);
             const size = bounds.getSize(new THREE.Vector3());
             const center = bounds.getCenter(new THREE.Vector3());
             const radius = Math.max(size.x, size.y, size.z, 1);
             sun.target.position.copy(center);
             sun.position.copy(center).addScaledVector(solarVector, 140);
             const shadowCamera = sun.shadow.camera;
-            shadowCamera.left = -75;
-            shadowCamera.right = 75;
-            shadowCamera.top = 75;
-            shadowCamera.bottom = -75;
+            shadowCamera.left = -115;
+            shadowCamera.right = 115;
+            shadowCamera.top = 115;
+            shadowCamera.bottom = -115;
             shadowCamera.near = 1;
             shadowCamera.far = 280;
             shadowCamera.updateProjectionMatrix();
             renderer.shadowMap.needsUpdate = true;
-            camera.near = SHOW_SURROUNDINGS ? 0.1 : radius / 1000;
-            camera.far = SHOW_SURROUNDINGS ? 2000 : radius * 100;
+            camera.near = 0.1;
+            camera.far = 2000;
             camera.updateProjectionMatrix();
             controls.minDistance = SHOW_SURROUNDINGS ? 2.5 : radius * 0.06;
             controls.maxDistance = SHOW_SURROUNDINGS ? 1000 : radius * 6;
             Object.assign(sceneRef.current, { bounds, framePoints, size, center, radius });
             fitView('perspective');
-            if (requestedTools.current.area === 'seoul' && requestedTools.current.locationRequest) void focusLocation(requestedTools.current.locationRequest);
-            else if (requestedTools.current.area !== 'local') void setAreaView(requestedTools.current.area);
-            else onAreaStatus('세종문화회관과 광화문 주변');
+            if (mode === 'walk') setMode('walk');
             onStatusChange('ready');
         };
         const bootModels = async () => {
             if (startedLoading || disposed) return;
             startedLoading = true;
-            try {
-                let manifest = null;
-                if (SHOW_SURROUNDINGS) {
-                    try {
-                        const [response] = await Promise.all([
-                            fetch('/model/streaming-manifest.json', { signal: bootRequest.signal }),
-                            fetch('/model/campus-layout.json', { signal: bootRequest.signal }).then(async (layoutResponse) => {
-                                if (layoutResponse.ok) setCampusLayout(await layoutResponse.json());
-                            }).catch(() => {}),
-                        ]);
-                        if (response.ok) manifest = validateStreamManifest(await response.json());
-                    } catch (error) { if (error.name === 'AbortError') throw error; }
-                }
-                const coreUrl = manifest?.core.url || (SHOW_SURROUNDINGS ? '/model/sejong_surroundings_latest.glb' : '/model/sejong_sitevisit_refined.glb');
-                const gltf = await loadGltf(coreUrl, { signal: bootRequest.signal });
+            model = new THREE.Group();
+            model.name = 'Sejong campus';
+            detail.add(model);
+            const attach = async (url) => {
+                const gltf = await loadGltf(url, { signal: bootRequest.signal });
                 if (disposed) { disposeModelResources(gltf.scene); return; }
-                installCore(prepareAsset(gltf), manifest?.focusBounds);
-                if (manifest) {
-                    streamer = createSpatialModelStreamer({
-                        chunks: manifest.chunks,
-                        load: async (url, options) => prepareAsset(await loadGltf(url, options)),
-                        attach: (asset) => { model.add(asset.root); asset.root.updateWorldMatrix(true, true); },
-                        onChange: () => { renderer.shadowMap.needsUpdate = true; },
-                    });
-                    streamer.setPaused(document.hidden || !viewerVisible);
-                    sceneRef.current.getStreamingStats = () => streamer.snapshot();
+                const asset = prepareAsset(gltf);
+                campusAssets.push(asset);
+                model.add(asset.root);
+            };
+            try {
+                await attach(CAMPUS_MODELS[0]);
+                // Bound parallel decoding, not what is visible. Camera motion cannot change this list.
+                for (let index = 1; index < CAMPUS_MODELS.length && !disposed; index += 4) {
+                    const batch = await Promise.allSettled(CAMPUS_MODELS.slice(index, index + 4).map(attach));
+                    const failure = batch.find(result => result.status === 'rejected');
+                    if (failure) throw failure.reason;
                 }
+                if (!disposed) finishCampus();
             } catch (error) {
-                if (!disposed && error.name !== 'AbortError') onStatusChange('error');
+                if (disposed || error.name === 'AbortError') return;
+                for (const asset of campusAssets.splice(0)) {
+                    asset.root.removeFromParent();
+                    asset.dispose();
+                }
+                onStatusChange('error');
             }
         };
         // 화면 밖에서는 다운로드와 GPU 렌더링을 쉬게 합니다. / Defer offscreen downloads and pause GPU rendering.
         const visibilityObserver = typeof IntersectionObserver === 'function' ? new IntersectionObserver(([entry]) => {
             viewerVisible = entry.isIntersecting;
-            streamer?.setPaused(document.hidden || !viewerVisible);
             if (viewerVisible) bootModels();
             else { clearInput(); slowFrames.sample(performance.now(), false); }
-            void setNationalOptions().catch(()=>{});
         }, { rootMargin: '320px' }) : null;
         if (visibilityObserver) visibilityObserver.observe(container);
         else { viewerVisible = true; bootModels(); }
@@ -850,7 +537,7 @@ function BuildingViewer({ mode, view, viewerRef, onStatusChange, onWeatherChange
         const animate = (time) => {
             const dt = lastTime ? Math.min((time - lastTime) / 1000, 0.2) : 0;
             lastTime = time;
-            if (!viewerVisible || document.hidden) {
+            if (!viewerVisible || document.hidden || !sceneRef.current?.size) {
                 slowFrames.sample(time, false);
                 frameId = requestAnimationFrame(animate);
                 return;
@@ -885,38 +572,8 @@ function BuildingViewer({ mode, view, viewerRef, onStatusChange, onWeatherChange
             } else {
                 controls.update();
             }
-            if (modeNow === 'walk' && time - lastNationalTime >= 1200 && (requestedTools.current.sight || requestedTools.current.magnifier)) {
-                lastNationalTime=time;
-                const direction=camera.getWorldDirection(new THREE.Vector3());
-                if(camera.position.distanceToSquared(lastNationalPosition)>100 || direction.dot(lastNationalDirection)<0.97) {
-                    lastNationalPosition.copy(camera.position);lastNationalDirection.copy(direction);scheduleNational();
-                }
-            }
-            if (SHOW_SURROUNDINGS) {
-                const near = areaNow === 'seoul' ? Math.max(30, controls.getDistance() / 4000) : cameraNearPlane(modeNow, controls.getDistance());
-                if (Math.abs(camera.near - near) > near * 0.05) {
-                    camera.near = near;
-                    camera.updateProjectionMatrix();
-                }
-            }
-            if (model && time - lastSpatialUpdate >= 250) {
-                lastSpatialUpdate = time;
-                const focus = modeNow === 'walk' ? camera.position : controls.target;
-                const localFocus = detail.worldToLocal(focus.clone());
-                const localCamera = detail.worldToLocal(camera.position.clone());
-                streamer?.update(localFocus, { cameraPosition: localCamera, now: time });
-                basemap?.update(camera, {width:container.clientWidth,height:container.clientHeight,mode:areaNow});
-                if (coreAsset.updateCoreShadows(localCamera)) renderer.shadowMap.needsUpdate = true;
-                if (focus.distanceToSquared(shadowFocus) > 36) {
-                    shadowFocus.copy(focus);
-                    sun.target.position.copy(focus);
-                    sun.position.copy(focus).addScaledVector(solarVector, 140);
-                    renderer.shadowMap.needsUpdate = true;
-                }
-            }
             sky.position.copy(camera.position);
             renderer.render(scene, camera);
-            explorer?.paint();
             frameId = requestAnimationFrame(animate);
         };
         frameId = requestAnimationFrame(animate);
@@ -927,14 +584,6 @@ function BuildingViewer({ mode, view, viewerRef, onStatusChange, onWeatherChange
             skyAbort.abort();
             window.clearInterval(skyTimer);
             window.clearInterval(weatherTimer);
-            streamer?.dispose();
-            explorer?.dispose();
-            window.clearTimeout(nationalTimer);controls.removeEventListener('end',scheduleNational);national.dispose();roads.dispose();roadSource.clearCache();
-            window.clearTimeout(regionTimer);controls.removeEventListener('end',scheduleGeographyRegion);geography?.dispose();
-            basemap?.dispose(); mapCredit.remove();
-            if (locationMarker) { locationMarker.geometry.dispose(); locationMarker.material.dispose(); locationMarker.removeFromParent(); }
-            if (city) disposeCityLayer(city);
-            setCampusLayout(null);
             cancelAnimationFrame(frameId);
             observer.disconnect();
             visibilityObserver?.disconnect();
@@ -949,24 +598,17 @@ function BuildingViewer({ mode, view, viewerRef, onStatusChange, onWeatherChange
             renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
             window.removeEventListener('blur', clearInput);
             document.removeEventListener('visibilitychange', onPageVisibility);
-            coreAsset?.dispose();
+            for (const asset of campusAssets) asset.dispose();
             model?.removeFromParent();
             sun.shadow.dispose();
             renderer.dispose();
             renderer.domElement.remove();
             viewerRef.current = null;
+            sceneRef.current = null;
         };
-    }, [onStatusChange, onWeatherChange, onAreaStatus, onStart, onInspection, onInspectionState, onProjection, onMapStatus, onGeographyStatus, nationalSource, onNationalStatus, roadSource, onRoadStatus, viewerRef]);
-
-    useEffect(() => { sceneRef.current?.setAreaView(area); }, [area]);
-    useEffect(() => { sceneRef.current?.setMapProvider(mapProvider); }, [mapProvider]);
-    useEffect(() => { if (locationRequest) void sceneRef.current?.focusLocation(locationRequest); }, [locationRequest]);
-    useEffect(() => { sceneRef.current?.setTools(sight, magnifier); }, [sight, magnifier]);
-    useEffect(() => { void sceneRef.current?.setNationalOptions().catch(()=>{}); }, [nationalLayers, roadLayers, roadMode, sight, magnifier, area]);
-    useEffect(() => { void sceneRef.current?.setGeographyOptions(boundaries && (sight || magnifier || mapProvider !== null), allRegions); }, [area, boundaries, allRegions, sight, magnifier, mapProvider]);
-    useEffect(() => { if (overviewRequest) sceneRef.current?.showNational(); }, [overviewRequest]);
+    }, [onStatusChange, onWeatherChange, viewerRef]);
     useEffect(() => { sceneRef.current?.setMode(mode); }, [mode]);
-    useEffect(() => { sceneRef.current?.fitView(view.name); sceneRef.current?.refreshNational(); }, [view]);
+    useEffect(() => { sceneRef.current?.fitView(view.name); }, [view]);
 
     return (
         <>
@@ -1002,67 +644,7 @@ function App() {
         return root ? createEmbedBridge({ root, parent: window.parent }) : undefined;
     }, [embedded]);
     const [status, setStatus] = useState('loading');
-    const [area, setArea] = useState('local');
-    const [areaStatus, setAreaStatus] = useState('');
-    const [sight, setSight] = useState(false);
-    const [magnifier, setMagnifier] = useState(false);
     const viewerRef = useRef(null);
-    const cancelPendingFocus = useCallback(() => viewerRef.current?.cancelPendingFocus(), []);
-    const info = useBuildingInformation({onSelectionStart:cancelPendingFocus});
-    const onNationalBuildingFeatures = useCallback(features => viewerRef.current?.setNationalBuildingFeatures(features), []);
-    const nationalSourceRef=useRef(null);
-    if(!nationalSourceRef.current)nationalSourceRef.current=createNationalMapSource();
-    const nationalSource=nationalSourceRef.current;
-    const roadSourceRef=useRef(null);
-    if(!roadSourceRef.current)roadSourceRef.current=createNationalRoadSource({maxCache:16});
-    const roadSource=roadSourceRef.current;
-    const [restrictedRoads]=useState(roadRestricted);
-    const [roadMode,setRoadMode]=useState(()=>roadRestricted()?'off':'auto');
-    const [roadLayers,setRoadLayers]=useState(ROAD_LAYERS);
-    const [roadStatus,setRoadStatus]=useState({state:'idle',message:''});
-    const [roadHits,setRoadHits]=useState(null),[roadInspectState,setRoadInspectState]=useState({state:'idle'});
-    const onRoadStatus=useCallback(value=>setRoadStatus(value),[]);
-    useEffect(()=>()=>roadSource.clearCache(),[roadSource]);
-    const [nationalManifest,setNationalManifest]=useState(null),[nationalManifestAttempt,setNationalManifestAttempt]=useState(0);
-    const [nationalManifestState,setNationalManifestState]=useState({state:'idle'}),[nationalSelection,setNationalSelection]=useState(null);
-    const [nationalStatus,setNationalStatus]=useState({state:'idle',message:''}),[nationalHits,setNationalHits]=useState(null),[nationalInspectState,setNationalInspectState]=useState({state:'idle'});
-    const [unlocatedHits,setUnlocatedHits]=useState(null),[unlocatedState,setUnlocatedState]=useState({state:'idle',message:''});
-    const unlocatedAbort=useRef(null),nationalActive=sight||magnifier;
-    const onNationalStatus=useCallback(value=>setNationalStatus(value),[]);
-    useEffect(()=>{
-        if(!nationalActive || nationalManifest)return undefined;
-        const abort=new AbortController();setNationalManifestState({state:'loading'});
-        nationalSource.manifest(abort.signal).then(value=>{
-            if(abort.signal.aborted)return;
-            setNationalManifest(value);setNationalSelection(previous=>previous===null?value.layers.map(layer=>layer.id):previous);setNationalManifestState({state:'ready'});
-        }).catch(()=>{if(!abort.signal.aborted)setNationalManifestState({state:'error'});});
-        return ()=>abort.abort();
-    },[nationalActive,nationalManifest,nationalManifestAttempt,nationalSource]);
-    useEffect(()=>{
-        if(!nationalActive){unlocatedAbort.current?.abort();setUnlocatedHits(null);setUnlocatedState({state:'idle',message:''});nationalSource.clearCache();}
-        return ()=>{};
-    },[nationalActive,nationalSource]);
-    useEffect(()=>()=>{unlocatedAbort.current?.abort();nationalSource.clearCache();},[nationalSource]);
-    const showUnlocated=useCallback(async()=>{
-        unlocatedAbort.current?.abort();const abort=new AbortController();unlocatedAbort.current=abort;
-        setUnlocatedState({state:'loading',message:'위치 미기재 원본을 불러오고 있습니다.'});
-        try {
-            const records=await nationalSource.query({layers:['ski-resorts'],includeUnlocated:true,signal:abort.signal});
-            if(abort.signal.aborted)return;
-            const missing=records.filter(feature=>!feature.geometry).map(feature=>({feature,distance:null,contains:false}));
-            setUnlocatedHits(missing);setUnlocatedState({state:'ready',message:`위치가 없는 원본 ${missing.length}건`});
-        } catch {if(!abort.signal.aborted)setUnlocatedState({state:'error',message:'위치 미기재 원본을 불러오지 못했습니다. 다시 눌러 주세요.'});}
-    },[nationalSource]);
-    const [projection, setProjection] = useState('');
-    const [mapProvider, setMapProvider] = useState('ground');
-    const [mapStatus, setMapStatus] = useState({failed:0});
-    const [boundaries, setBoundaries] = useState(true), [allRegions, setAllRegions] = useState(false), [overviewRequest, setOverviewRequest] = useState(0);
-    const [geographyStatus, setGeographyStatus] = useState({state:'idle',loaded:[],failed:[],total:0});
-    const [geographyInspection, setGeographyInspection] = useState(null), [geographyInspectionState, setGeographyInspectionState] = useState({state:'idle'}), [geographyAttempt,setGeographyAttempt] = useState(0);
-    const [locationRequest, setLocationRequest] = useState(null);
-    const onMapStatus = useCallback(value => setMapStatus(value), []);
-    const onGeographyStatus = useCallback(value => setGeographyStatus(value), []);
-    const selectNational = useCallback(value => { info.selectLocation(value.coordinates,value.fields); setMode('orbit'); setArea('seoul'); setMapProvider('ground'); setLocationRequest({coordinates:value.coordinates,fields:value.fields}); experienceRef.current?.scrollIntoView({behavior:'smooth',block:'start'}); }, [info.selectLocation]);
     const [weather, setWeather] = useState(null);
     const [clock, setClock] = useState(() => new Date());
     useEffect(() => { const timer = window.setInterval(() => setClock(new Date()), 60000); return () => window.clearInterval(timer); }, []);
@@ -1075,41 +657,6 @@ function App() {
     const experienceRef = useRef(null);
     const ready = status === 'ready';
     const fullscreenAvailable = document.fullscreenEnabled && typeof document.documentElement.requestFullscreen === 'function';
-    const geographyVisible = boundaries && (sight || magnifier || mapProvider !== null);
-    // 선택이 바뀌면 오래된 결과를 지우되 화면 밖으로 스크롤할 때는 마지막 결과를 보존합니다.
-    // Clear stale selections but preserve the last result while the viewer is offscreen.
-    useEffect(()=>{setNationalHits(null);setNationalInspectState({state:'idle'});},[info.inspection,nationalSelection]);
-    useEffect(()=>{
-        if(!nationalActive || !info.inspection || !nationalSelection?.length) {
-            setNationalHits(null);setNationalInspectState({state:'idle'});return undefined;
-        }
-        if(nationalStatus.state!=='ready')return undefined;
-        let active=true;setNationalInspectState({state:'loading'});
-        Promise.resolve(viewerRef.current?.inspectNational(info.inspection)).then(hits=>{
-            if(!active)return;
-            if(hits===null || hits===undefined){setNationalHits(null);setNationalInspectState({state:'idle'});return;}
-            setNationalHits(hits);setNationalInspectState({state:'ready'});
-        }).catch(()=>{if(active){setNationalHits(null);setNationalInspectState({state:'error'});}});
-        return ()=>{active=false;};
-    },[info.inspection,nationalActive,nationalSelection,nationalStatus.state,area]);
-    useEffect(()=>{setRoadHits(null);setRoadInspectState({state:'idle'});},[info.inspection,roadLayers,roadMode]);
-    useEffect(()=>{
-        if(!nationalActive || roadMode==='off' || !roadLayers.length || !info.inspection){setRoadHits(null);setRoadInspectState({state:'idle'});return undefined;}
-        if(roadStatus.state!=='ready')return undefined;
-        let active=true;setRoadInspectState({state:'loading'});
-        Promise.resolve(viewerRef.current?.inspectRoads(info.inspection)).then(hits=>{if(active && hits!=null){setRoadHits(hits);setRoadInspectState({state:'ready'});}}).catch(()=>{if(active){setRoadHits(null);setRoadInspectState({state:'error'});}});
-        return ()=>{active=false;};
-    },[info.inspection,nationalActive,roadMode,roadLayers,roadStatus.state,area]);
-    useEffect(() => {
-        if (!geographyVisible || !info.inspection) { setGeographyInspection(null); setGeographyInspectionState({state:'idle'}); return undefined; }
-        let active=true;
-        setGeographyInspection(null);setGeographyInspectionState({state:'loading'});
-        Promise.resolve(viewerRef.current?.inspectGeography(info.inspection)).then(value => {
-            if (active && value) {setGeographyInspection(value);setGeographyInspectionState({state:'ready'});}
-        }).catch(() => {if (active) {setGeographyInspection(null);setGeographyInspectionState({state:'error'});}});
-        return () => {active=false;};
-    }, [info.inspection, geographyVisible, allRegions, area, geographyAttempt, geographyStatus.state]);
-
     // 브라우저의 Escape 종료도 상태에 반영합니다. / Sync browser-driven fullscreen exits.
     useEffect(() => {
         const syncFullscreen = () => setIsFullscreen(document.fullscreenElement === experienceRef.current);
@@ -1175,7 +722,7 @@ function App() {
                         <div className="experience-controls">
                             <div className="mode-switch" role="group" aria-label="둘러보기 방식">
                                 <button type="button" aria-pressed={mode === 'orbit'} disabled={!ready} onClick={() => setMode('orbit')}><span aria-hidden="true">◉</span> 모형 보기</button>
-                                <button type="button" aria-pressed={mode === 'walk'} disabled={!ready || area === 'seoul'} onClick={() => { setMagnifier(false); setMode('walk'); }}><span aria-hidden="true">↟</span> 직접 걷기</button>
+                                <button type="button" aria-pressed={mode === 'walk'} disabled={!ready} onClick={() => setMode('walk')}><span aria-hidden="true">↟</span> 직접 걷기</button>
                             </div>
                             {fullscreenAvailable && (
                                 <button
@@ -1191,47 +738,17 @@ function App() {
                         </div>
                     </div>
                     {fullscreenError && <p className="fullscreen-error" role="alert">{fullscreenError}</p>}
-                    <div className="area-toolbox" role="group" aria-label="지도와 건물 정보">
-                        <button type="button" aria-pressed={area === 'local'} disabled={!ready} onClick={() => {info.resetSelection();setArea('local');}}>광화문 주변</button>
-                        <button type="button" aria-pressed={area === 'seoul'} disabled={!ready} onClick={() => { info.resetSelection();setMode('orbit');setArea('seoul'); }}>서울 전역</button>
-                        <button type="button" aria-pressed={magnifier} disabled={!ready} onClick={() => { setMode('orbit'); setMagnifier(value => !value); }}>돋보기</button>
-                        <button type="button" aria-pressed={sight} disabled={!ready} onClick={() => setSight(value => !value)}>전시천리안 (全視千里眼)</button>
-                        <button type="button" disabled={!ready} onClick={() => { info.resetSelection(); viewerRef.current?.inspectCenter(); }}>현재 중심 건물 조회</button>
-                        <button type="button" aria-pressed={mapProvider === 'ground'} onClick={() => setMapProvider('ground')}>지면지도</button>
-                        <button type="button" aria-pressed={mapProvider === 'satellite'} onClick={() => setMapProvider('satellite')}>위성지도</button>
-                        <button type="button" aria-pressed={mapProvider === null} onClick={() => setMapProvider(null)}>지도 끄기</button>
-                        <button type="button" aria-pressed={boundaries} onClick={() => setBoundaries(value => !value)}>행정·지면 경계</button>
-                        <button type="button" aria-pressed={allRegions} disabled={!ready || !boundaries} onClick={() => {
-                            const next = !allRegions; setAllRegions(next);
-                            if (next) {setMode('orbit');setArea('seoul');setOverviewRequest(value=>value+1);}
-                        }}>전국 행정동 전체 보기</button>
-                    </div>
-                    <NationalRoadControls active={nationalActive} enabled={roadMode!=='off'} onEnabled={value=>setRoadMode(value?'on':'off')} selected={roadLayers} onSelection={setRoadLayers} status={roadStatus} onRetry={()=>void viewerRef.current?.retryRoads().catch(()=>{})} onManual={()=>setRoadMode('on')} restricted={restrictedRoads} />
-                    <NationalMapControls active={nationalActive} manifest={nationalManifest} manifestState={nationalManifestState} onManifestRetry={()=>setNationalManifestAttempt(value=>value+1)} selected={nationalSelection||EMPTY_NATIONAL_LAYERS} onSelection={setNationalSelection} status={nationalStatus} onRetry={()=>void viewerRef.current?.retryNational().catch(()=>{})} onUnlocated={()=>void showUnlocated()} unlocatedState={unlocatedState} />
-                    <p className="area-tool-state" role="status" aria-live="polite">{areaStatus}</p>
-                    {areaStatus.includes('서울 격자를 불러오지 못했습니다') && <button type="button" onClick={() => viewerRef.current?.setAreaView('seoul')}>서울 격자 다시 불러오기</button>}
-                    <p className="area-tool-state" role="status" aria-live="polite">{info.inspectionState.message}</p>
-                    {info.inspectionState.state==='error' && info.inspection?.context==='national-location' && <button type="button" onClick={info.retryLocation}>선택 위치 건물 정보 다시 불러오기</button>}
-                    <p className="area-tool-state" role="status" aria-live="polite">{projection}</p>
-                    {mapStatus.failed > 0 && <p className="area-tool-state" role="status">지도 일부를 불러오지 못했습니다. <button type="button" onClick={() => viewerRef.current?.retryMap()}>지도 다시 불러오기</button></p>}
-                    {geographyVisible && <div className="geography-summary">
-                        <p className="area-tool-state" role="status" aria-live="polite">{geographyStatus.state==='loading' ? '행정경계 자료를 불러오고 있습니다.' : geographyStatus.state==='ready' ? '행정경계와 지면 자료를 표시합니다.' : geographyStatus.state==='error' ? '일부 행정경계 자료를 불러오지 못했습니다.' : ''}{allRegions ? ` 전국 행정동 ${geographyStatus.loaded.filter(key=>key.startsWith('dong:')).length} / 16개 광역권` : ` · 선택 범위 ${geographyStatus.loaded.filter(key=>key.startsWith('dong:')).length}개 광역권`}</p>
-                        {geographyStatus.state==='error' && <button type="button" onClick={() => {void viewerRef.current?.retryGeography();setGeographyAttempt(value=>value+1);}}>경계 자료 다시 불러오기</button>}
-                        <p>행정동은 법정동 주소나 지적·필지 경계가 아닙니다. 2026-10-01 기준 가공 자료 · QGIS 백지도는 소축척입니다. 전시천리안 이름은 겹치지 않게 일부만 표시하며 확대하거나 선택하면 상세 정보를 볼 수 있습니다.</p>
-                        <p>출처: <a href="https://sgis.kostat.go.kr">국가데이터처 SGIS</a> · 가공: <a href="https://github.com/vuski/admdongkor">vuski/admdongkor</a> · <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a> · 추가 가공: 광역별 분할과 서울 자치구 합집합. 사용자 제공 QGIS 백지도는 원출처·이용조건 미확인.</p>
-                        {allRegions && <p>전국 행정동 3,559개를 불러옵니다. 전체 보기는 기기의 메모리를 많이 사용할 수 있습니다. 서울 개별 건물 자료는 전국 전체가 아닙니다.</p>}
-                    </div>}
                     <div className="view-frame">
-                        <BuildingViewer mode={mode} view={view} viewerRef={viewerRef} onStatusChange={setStatus} onWeatherChange={setWeather} area={area} sight={sight} magnifier={magnifier} onAreaStatus={setAreaStatus} onStart={info.onStart} onInspection={info.onInspection} onInspectionState={info.onState} onProjection={setProjection} mapProvider={mapProvider} onMapStatus={onMapStatus} locationRequest={locationRequest} boundaries={boundaries} allRegions={allRegions} onGeographyStatus={onGeographyStatus} overviewRequest={overviewRequest} nationalSource={nationalSource} nationalLayers={nationalSelection||EMPTY_NATIONAL_LAYERS} onNationalStatus={onNationalStatus} roadSource={roadSource} roadLayers={roadLayers} roadMode={roadMode} onRoadStatus={onRoadStatus} />
+                        <BuildingViewer mode={mode} view={view} viewerRef={viewerRef} onStatusChange={setStatus} onWeatherChange={setWeather} />
                         {status !== 'ready' && (
                             <div className="viewer-status" role="status">
                                 <span>{status === 'loading' ? '건축 모델을 불러오는 중입니다.' : '모델을 불러오지 못했습니다.'}</span>
                                 {status === 'error' && <button type="button" onClick={() => window.location.reload()}>다시 불러오기</button>}
                             </div>
                         )}
-                        <div className="viewer-label" aria-hidden="true"><span>{allRegions ? 'NATIONAL MAP' : mode === 'walk' ? 'GROUND WALK' : 'ARCHITECTURE MODEL'}</span><strong>{allRegions ? '전국 행정동' : mode === 'walk' ? '광장을 걷는 시선' : '세종문화회관'}</strong></div>
+                        <div className="viewer-label" aria-hidden="true"><span>{mode === 'walk' ? 'GROUND WALK' : 'ARCHITECTURE MODEL'}</span><strong>{mode === 'walk' ? '광장을 걷는 시선' : '세종문화회관'}</strong></div>
                         <div className="view-actions">
-                            {mode === 'orbit' && area === 'local' && <>
+                            {mode === 'orbit' && <>
                                 <button type="button" disabled={!ready} onClick={() => setView({ name: 'front' })}>정면 보기</button>
                                 <button type="button" disabled={!ready} onClick={() => setView({ name: 'rear' })}>뒷면 보기</button>
                             </>}
@@ -1242,18 +759,11 @@ function App() {
                             <span className="hint-touch">{mode === 'walk' ? '화면을 밀어 둘러보기 · 방향 버튼으로 이동' : '한 손가락으로 회전 · 두 손가락으로 이동과 확대'}</span>
                         </p>
                     </div>
-                    <NationalBuildingChanges inspection={info.inspection} active={sight || magnifier || Boolean(info.inspection)} sight={sight} onFeaturesChange={onNationalBuildingFeatures} />
-                    {(sight || info.inspection || info.keepPanel) && <BuildingInformationPanel sight={sight} inspection={info.inspection} outsideSeoul={geographyInspection?.insideSeoul === false} onSelectBuilding={info.onSelectBuilding} />}
-                    {geographyVisible && (sight || magnifier || geographyInspection) && <GeographyInformation inspection={geographyInspection} state={geographyInspectionState} />}
-                    {nationalActive && nationalManifest && (sight || info.inspection) && <NationalMapInformation hits={nationalHits||[]} status={nationalInspectState.state==='loading' ? '선택 지점의 원본 지형·시설을 조회하고 있습니다.' : nationalInspectState.state==='error' ? '선택 지점의 원본 정보를 불러오지 못했습니다.' : ''} />}
-                    {nationalActive && roadMode!=='off' && (sight || info.inspection) && <NationalMapInformation title="전국 도로 원본 정보" hits={roadHits||[]} status={roadInspectState.state==='loading' ? '선택 지점 주변 도로를 조회하고 있습니다.' : roadInspectState.state==='error' ? '선택 지점의 도로 정보를 불러오지 못했습니다.' : roadStatus.state==='manual'||roadStatus.state==='zoom' ? roadStatus.message : ''} />}
-                    {nationalActive && unlocatedHits && <NationalMapInformation title="위치 미기재 스키장 원본" hits={unlocatedHits} status="원본에서 좌표가 빠진 3건 · 지도에 점을 만들지 않았습니다." />}
                     <div className="experience-bottom">
                         <div className="guidance"><span className="guidance-icon" aria-hidden="true">✳</span><p>{mode === 'walk' ? '광장에서 대극장 로비와 별관 점포까지 걸을 수 있습니다.' : '모형을 회전하고 확대해 입면의 디테일을 살펴보세요.'}</p></div>
                         <p className="model-note">서울 시간 {seoulTime} · {weather ? `김포공항 구름 관측 ${observedTime}` : '기상 관측을 가져오지 못해 구름은 임의로 표시합니다.'}<br />김포공항은 광화문과 기상이 다를 수 있습니다. 달의 위치는 근사이며 별은 연출입니다. <a href="https://aviationweather.gov/data/api/">NOAA 항공기상 관측</a></p>
                     </div>
                 </section>
-                <NationalCulturalExplorer onSelectLocation={selectNational} />
             </main>
             <footer className="site-footer"><span>SEJONG CENTER</span><span>건축을 바라보는 새로운 시선</span></footer>
         </div>
