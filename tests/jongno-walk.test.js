@@ -252,3 +252,23 @@ test('pending decoded water fails closed until the support at that point is know
     assert.equal(walk.update(5,5,200,100),true);
     assert.equal(walk.step(5,5,0),null);
 });
+
+test('the nearby collider becomes usable before an older distant tile consumes the frame budget',()=>{
+    const group=new Group();
+    mesh(group,'terrain',square(0,-28,28));
+    const farWall=Array.from({length:16},()=>wall.map(([x,y,z])=>[x+22,y,z])).flat();
+    const far=mesh(group,'building_vector',farWall);
+    far.children[0].geometry.computeBoundingBox();
+    far.userData.jongnoBounds={min:[22,-1,-5],max:[22,3,5]};
+
+    const nearWalls=[...wall.map(([x,y,z])=>[x-2,y,z]),...wall.map(([x,y,z])=>[x+2,y,z])];
+    const near=mesh(group,'building_vector',nearWalls);
+    near.children[0].geometry.computeBoundingBox();
+    near.userData.jongnoBounds={min:[-2,-1,-5],max:[2,3,5]};
+    const walk=createJongnoWalk(()=>group);
+
+    assert.equal(walk.update(0,0,12,100),false,'the distant collider is still building');
+    assert.equal(walk.step(0,0,0),0,'the near tile is ready and its doorway remains open');
+    assert.equal(walk.step(1.9,0,0),null,'the near wall still blocks');
+    assert.equal(walk.step(22.1,0,0),null,'a distant pending wall still blocks even over valid terrain');
+});

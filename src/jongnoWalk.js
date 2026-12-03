@@ -7,6 +7,8 @@ const groups={
     building:'solid',buildings:'solid',building_textured:'solid',textured_building:'solid',building_vector:'solid',covered_buildings_fallback:'solid',
 };
 const within=(bounds,x,z,r=0)=>!bounds||(x>=bounds.min[0]-r&&x<=bounds.max[0]+r&&z>=bounds.min[2]-r&&z<=bounds.max[2]+r);
+const distanceSquared=(bounds,x,z)=>bounds?
+    Math.max(bounds.min[0]-x,x-bounds.max[0],0)**2+Math.max(bounds.min[2]-z,z-bounds.max[2],0)**2:0;
 
 function visibleMeshes(root) {
     root.updateWorldMatrix(true,true);
@@ -47,6 +49,7 @@ export function createJongnoWalk(getGroup,getBoundaries=()=>null) {
         const roots=getGroup()?.children||[];
         for(const root of patches.keys())if(root.parent!==getGroup()||!root.visible||!within(root.userData.jongnoBounds,x,z,100))patches.delete(root);
         active=[];
+        const pending=[];
         for(const root of roots){
             const kind=groups[root.userData.jongnoKind],bounds=root.userData.jongnoBounds;
             if(!kind||!root.visible||!within(bounds,x,z,30))continue;
@@ -55,10 +58,14 @@ export function createJongnoWalk(getGroup,getBoundaries=()=>null) {
                 const collisionBounds=meshes?decodedBounds(meshes):null;
                 patches.set(root,{kind,index:new WalkTriangles(),task:worldTriangles(root,meshes),root,collisionBounds});
             }
-            active.push(patches.get(root));
+            const patch=patches.get(root);
+            active.push(patch);
+            if(patch.task)pending.push({patch,layer:kind==='terrain'?0:1,distance:distanceSquared(patch.collisionBounds??bounds,x,z)});
         }
-        // Keep progress bounded per animation frame, nearest geometry first.
-        for(const p of active.sort((a,b)=>(a.kind==='terrain'?0:1)-(b.kind==='terrain'?0:1))){
+        // Terrain provides the floor; afterward finish geometry around the
+        // pedestrian before an older but distant arrival uses the frame budget.
+        pending.sort((a,b)=>a.layer-b.layer||a.distance-b.distance);
+        for(const {patch:p} of pending){
             while(p.task&&budget>0){
                 const next=p.task.next();
                 if(next.done){p.task=null;break;}
